@@ -1,0 +1,39 @@
+{
+  "shopName": "ʙɪɴʟᴀᴢᴏᴇ ꜱᴛᴏʀᴇ",
+  "accentColor": "#E10600",
+  "bannerPath": "./assets/ticket.gif",
+  "mascotPath": "./assets/BLZ-mascot.png",
+  "defaultTicketCategoryName": "[𝑡𝑖𝑐𝑘𝑒𝑡𝑠]",
+  "defaultTicketLogName": "ticket-log",
+  "panel": {
+    "title": "{EMO:blz_t_ticket:🎫}  BINLAZOE STORE · TICKET SUPPORT",
+    "description": "**กดปุ่มด้านล่างตามหัวข้อที่ต้องการ เพื่อเปิดห้องคุยส่วนตัวกับแอดมินครับ**\n\n> {EMO:bz_cart:🛒} **สั่งซื้อ Noah IX** ─ สอบถาม / โอนเงินส่งสลิป / รับคีย์\n> {EMO:bz_palette:🎨} **สั่งซื้อ Reshade** ─ สอบถาม / สั่งซื้อชุดแต่งภาพ\n> {EMO:bz_tools:🛠️} **แจ้งปัญหา / ย้ายเครื่อง / สอบถาม** ─ แนบภาพหน้าจอแจ้งแอดมินได้เลย\n\n{EMO:bz_alert:⚠️} แอดมินแจ้งเลขบัญชีเฉพาะในห้อง Ticket เท่านั้น ไม่มีทัก DM ไปขอเงินทุกกรณี",
+    "footer": "BINLAZOEEMPIRE · เปิดได้ทีละ 1 Ticket ต่อ 1 คน"
+  },
+  "types": {
+    "noah": {
+      "label": "สั่งซื้อ Noah IX",
+      "emojiName": "bz_cart",
+      "emojiFallback": "🛒",
+      "style": "Danger",
+      "title": "{EMO:blz_noah_red:⚡}  สั่งซื้อ Setting Noah IX",
+      "guide": "• ราคาปกติ **189 บาท** · โปร 10 คีย์แรก **129 บาท**\n• รอแอดมินแจ้งช่องทางโอน หรือแนบสลิปไว้ในห้องนี้ได้เลยครับ {EMO:blz_h_slip:💳}"
+    },
+    "reshade": {
+      "label": "สั่งซื้อ Reshade",
+      "emojiName": "bz_palette",
+      "emojiFallback": "🎨",
+      "style": "Primary",
+      "title": "{EMO:bz_palette:🎨}  สั่งซื้อ Reshade",
+      "guide": "• แจ้งชื่อหรือเวอร์ชัน Reshade ที่สนใจไว้ได้เลยครับ\n• แอดมินจะเข้ามาแจ้งรายละเอียดและช่องทางโอนในห้องนี้ครับ"
+    },
+    "support": {
+      "label": "แจ้งปัญหา / สอบถาม",
+      "emojiName": "bz_tools",
+      "emojiFallback": "🛠️",
+      "style": "Secondary",
+      "title": "{EMO:bz_tools:🛠️}  แจ้งปัญหา / ย้ายเครื่อง / สอบถาม",
+      "guide": "• แจ้งอาการหรือเรื่องที่ต้องการสอบถามพร้อมแนบภาพหน้าจอไว้ได้เลยครับ\n• หากต้องการย้ายเครื่องหรือให้แอดมินช่วยตรวจสอบ แจ้งรายละเอียดไว้ได้เลยครับ"
+    }
+  }
+}
