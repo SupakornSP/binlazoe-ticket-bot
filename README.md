@@ -1,15 +1,21 @@
-# BINLAZOE Ticket Bot (Standalone)
+# BINLAZOE All-in-One Shop Bot (Ticket + Welcome + Role)
 
-บอท Ticket สำหรับ Discord ใช้ได้กับเซิร์ฟเวอร์ใหม่ทุกเซิร์ฟเวอร์และพร้อมอัปขึ้นโฮสต์ 24 ชม. (MinNu.Cloud / VPS / Railway)
+บอทครบวงจรสำหรับร้าน Discord (Ticket + ต้อนรับสมาชิกใหม่ + ปุ่มกดรับยศ) ใช้ได้กับเซิร์ฟเวอร์ใหม่ทุกเซิร์ฟเวอร์และพร้อมรัน 24 ชม. บน MinNu.Cloud
 
-## ตั้งค่าบนโฮสต์
-1. อัปโหลดไฟล์ในโฟลเดอร์นี้ขึ้น GitHub (Public) **ห้ามใส่ Bot Token ในไฟล์เด็ดขาด**
-2. ตั้ง Environment Variable บนโฮสต์:
-   - `DISCORD_TOKEN` = Bot Token ของคุณ
-3. สตาร์ทด้วยคำสั่ง `npm start` (Node.js 18+)
+## ตั้งค่าก่อนเปิดบอท (Discord Developer Portal)
+ไปที่ `discord.com/developers/applications` → เลือกบอท → เมนู **Bot** → ติ๊กเปิดทั้ง 2 อันแล้วกด **Save Changes**:
+- **Server Members Intent** *(สำหรับระบบต้อนรับสมาชิกใหม่)*
+- **Message Content Intent** *(สำหรับระบบเก็บ Transcript ของ Ticket)*
 
-## ใช้งานใน Discord (เซิร์ฟไหนก็ได้)
-1. เชิญบอทเข้าเซิร์ฟเวอร์ (สิทธิ์ `Administrator` หรือ `Manage Channels` + `Manage Messages` + `Send Messages`)
-2. พิมพ์ **`/ticket-setup`** เลือกหมวด Ticket, ห้องเก็บ Log, ยศแอดมิน *(ไม่เลือกก็ได้ ระบบสร้างให้เอง)*
-3. ไปที่ห้อง Ticket แล้วพิมพ์ **`/ticket-panel`** เพื่อวางกล่องปุ่มเปิด Ticket
-4. คำสั่งเพิ่มเติมในห้อง Ticket: `/ticket-add`, `/ticket-remove`, `/ticket-close`
+## ตั้งค่าบนโฮสต์ (MinNu.Cloud)
+- **คำสั่งติดตั้ง:** `npm install`
+- **คำสั่งเริ่มแอป:** `node index.js`
+- **Environment Variable:** `DISCORD_TOKEN` = Bot Token ของคุณ *(ห้ามใส่ใน GitHub)*
+
+## คำสั่งใน Discord (แอดมิน)
+- `/ticket-setup` — ตั้งค่าหมวด Ticket, ห้องเก็บ Log, ยศแอดมิน
+- `/ticket-panel` — ส่งกล่องปุ่มเปิด Ticket ลงห้องปัจจุบัน
+- `/ticket-add` / `/ticket-remove` / `/ticket-close` — จัดการในห้อง Ticket
+- `/welcome-setup` — ตั้งค่าห้องต้อนรับสมาชิกใหม่ (เลือกห้อง welcome, อ่านก่อน, รับยศ)
+- `/welcome-test` — ทดสอบส่งการ์ดต้อนรับลงห้องทันที
+- `/role-panel` — ส่งกล่องปุ่มกดรับยศ (เช่นยศ `𝑀𝑒𝑚𝑏𝑒𝑟`) ลงห้องปัจจุบัน

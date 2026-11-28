@@ -48,7 +48,15 @@ function getGuildState(st, guildId) {
       staffRoleIds: [],
       lastNumber: 0,
       tickets: {},
+      welcome: {
+        channelId: null,
+        readChannelId: null,
+        roleChannelId: null,
+      },
     };
+  }
+  if (!st.guilds[guildId].welcome) {
+    st.guilds[guildId].welcome = { channelId: null, readChannelId: null, roleChannelId: null };
   }
   return st.guilds[guildId];
 }
@@ -97,7 +105,10 @@ function isStaff(member, gState) {
   return (gState.staffRoleIds || []).some((rid) => member.roles?.cache?.has(rid));
 }
 
-function buildPanelPayload(guild) {
+// ============================================================
+//  1) TICKET PANEL BUILDER
+// ============================================================
+function buildTicketPanelPayload(guild) {
   const cfg = loadConfig();
   const files = [];
   const embed = new EmbedBuilder()
@@ -151,6 +162,77 @@ function buildTicketActionRow(claimedByName = null) {
   return new ActionRowBuilder().addComponents(claimBtn, closeBtn);
 }
 
+// ============================================================
+//  2) ROLE CLAIM PANEL BUILDER
+// ============================================================
+function buildRolePanelPayload(guild, role, customTitle, customLabel) {
+  const cfg = loadConfig();
+  const rp = cfg.rolePanel || {};
+  const files = [];
+
+  const title = renderText(customTitle || rp.title || 'รับยศเข้าชมร้าน', guild);
+  const desc = renderText(rp.description || 'กดปุ่มด้านล่างเพื่อรับยศและเปิดดูห้องทั้งหมดครับ', guild);
+
+  const embed = new EmbedBuilder()
+    .setColor(cfg.accentColor || '#E10600')
+    .setTitle(title)
+    .setDescription(`${desc}\n\n> ยศที่จะได้รับ: <@&${role.id}>`)
+    .setFooter({ text: rp.footer || cfg.shopName });
+
+  const mascotFile = resolveAsset(cfg.mascotPath);
+  if (mascotFile) {
+    const name = path.basename(mascotFile);
+    files.push(new AttachmentBuilder(mascotFile, { name }));
+    embed.setThumbnail(`attachment://${name}`);
+  }
+
+  const btn = new ButtonBuilder()
+    .setCustomId(`role_claim:${role.id}`)
+    .setLabel(customLabel || rp.buttonLabel || `รับยศ ${role.name}`)
+    .setStyle(ButtonStyle.Success);
+  const emo = resolveButtonEmoji(guild, rp.emojiName, rp.emojiFallback || '✅');
+  if (emo) btn.setEmoji(emo);
+
+  return { embeds: [embed], components: [new ActionRowBuilder().addComponents(btn)], files };
+}
+
+// ============================================================
+//  3) WELCOME CARD BUILDER
+// ============================================================
+function buildWelcomePayload(member, gState) {
+  const cfg = loadConfig();
+  const w = cfg.welcome || {};
+  const guild = member.guild;
+  const files = [];
+
+  const readMention = gState.welcome?.readChannelId ? `<#${gState.welcome.readChannelId}>` : 'ห้องอ่านก่อน';
+  const roleMention = gState.welcome?.roleChannelId ? `<#${gState.welcome.roleChannelId}>` : 'ห้องรับยศ';
+
+  const desc = renderText(w.description || 'ยินดีต้อนรับ {USER} สู่ **{SHOP}**!', guild)
+    .replaceAll('{USER}', `<@${member.id}>`)
+    .replaceAll('{SHOP}', cfg.shopName)
+    .replaceAll('{READ}', readMention)
+    .replaceAll('{ROLES}', roleMention)
+    .replaceAll('{COUNT}', String(guild.memberCount || 0));
+
+  const embed = new EmbedBuilder()
+    .setColor(cfg.accentColor || '#E10600')
+    .setTitle(renderText(w.title || `ยินดีต้อนรับสู่ ${cfg.shopName}`, guild))
+    .setDescription(desc)
+    .setThumbnail(member.user.displayAvatarURL({ size: 256 }))
+    .setFooter({ text: `${cfg.shopName} · ยินดีต้อนรับสมาชิกใหม่` })
+    .setTimestamp();
+
+  const wBanner = resolveAsset(cfg.welcomeBannerPath);
+  if (wBanner) {
+    const name = path.basename(wBanner);
+    files.push(new AttachmentBuilder(wBanner, { name }));
+    embed.setImage(`attachment://${name}`);
+  }
+
+  return { content: `🎉 ยินดีต้อนรับ <@${member.id}> เข้าสู่ **${cfg.shopName}** ครับ!`, embeds: [embed], files };
+}
+
 async function generateTranscript(channel, shopName) {
   const all = [];
   let lastId;
@@ -185,40 +267,70 @@ async function generateTranscript(channel, shopName) {
   return Buffer.from(lines.join('\n'), 'utf8');
 }
 
+// ============================================================
+//  SLASH COMMANDS (Ticket + Welcome + Role)
+// ============================================================
 const commands = [
   new SlashCommandBuilder()
     .setName('ticket-setup')
     .setDescription('ตั้งค่าหมวด Ticket, ห้อง Log และยศแอดมินสำหรับเซิร์ฟเวอร์นี้')
     .addChannelOption((opt) =>
-      opt.setName('category').setDescription('หมวดสำหรับสร้างห้อง Ticket (ไม่เลือก = สร้างใหม่ให้อัตโนมัติ)').addChannelTypes(ChannelType.GuildCategory).setRequired(false)
+      opt.setName('category').setDescription('หมวดสำหรับสร้างห้อง Ticket (ไม่เลือก = สร้างใหม่ให้เอง)').addChannelTypes(ChannelType.GuildCategory).setRequired(false)
     )
     .addChannelOption((opt) =>
-      opt.setName('log_channel').setDescription('ห้องสำหรับเก็บประวัติ Transcript (ไม่เลือก = ไม่ส่ง Log)').addChannelTypes(ChannelType.GuildText).setRequired(false)
+      opt.setName('log_channel').setDescription('ห้องสำหรับเก็บประวัติ Transcript').addChannelTypes(ChannelType.GuildText).setRequired(false)
     )
-    .addRoleOption((opt) =>
-      opt.setName('staff_role').setDescription('ยศแอดมินหลักที่เห็นและรับเรื่อง Ticket ได้').setRequired(false)
-    )
-    .addRoleOption((opt) =>
-      opt.setName('staff_role_2').setDescription('ยศแอดมินเสริม (ไม่บังคับ)').setRequired(false)
-    )
+    .addRoleOption((opt) => opt.setName('staff_role').setDescription('ยศแอดมินหลักที่เห็นและรับเรื่อง Ticket ได้').setRequired(false))
+    .addRoleOption((opt) => opt.setName('staff_role_2').setDescription('ยศแอดมินเสริม (ไม่บังคับ)').setRequired(false))
     .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
+
   new SlashCommandBuilder()
     .setName('ticket-panel')
     .setDescription('ส่งหน้า Panel เปิด Ticket ลงห้องนี้')
     .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
+
   new SlashCommandBuilder()
     .setName('ticket-add')
     .setDescription('เพิ่มสมาชิกเข้าห้อง Ticket นี้')
     .addUserOption((opt) => opt.setName('user').setDescription('สมาชิกที่ต้องการเพิ่ม').setRequired(true))
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels),
+
   new SlashCommandBuilder()
     .setName('ticket-remove')
     .setDescription('นำสมาชิกออกจากห้อง Ticket นี้')
     .addUserOption((opt) => opt.setName('user').setDescription('สมาชิกที่ต้องการนำออก').setRequired(true))
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels),
+
   new SlashCommandBuilder()
     .setName('ticket-close')
     .setDescription('ปิดห้อง Ticket นี้'),
+
+  new SlashCommandBuilder()
+    .setName('welcome-setup')
+    .setDescription('ตั้งค่าห้องต้อนรับสมาชิกใหม่ (Welcome)')
+    .addChannelOption((opt) =>
+      opt.setName('channel').setDescription('ห้องสำหรับส่งการ์ดต้อนรับสมาชิกใหม่').addChannelTypes(ChannelType.GuildText).setRequired(true)
+    )
+    .addChannelOption((opt) =>
+      opt.setName('read_channel').setDescription('ห้องอ่านก่อน / กฎร้าน (เอาไว้แท็กในการ์ดต้อนรับ)').addChannelTypes(ChannelType.GuildText).setRequired(false)
+    )
+    .addChannelOption((opt) =>
+      opt.setName('role_channel').setDescription('ห้องรับยศ (เอาไว้แท็กในการ์ดต้อนรับ)').addChannelTypes(ChannelType.GuildText).setRequired(false)
+    )
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
+
+  new SlashCommandBuilder()
+    .setName('welcome-test')
+    .setDescription('ทดสอบส่งการ์ดต้อนรับสมาชิกใหม่ลงห้องที่ตั้งไว้')
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
+
+  new SlashCommandBuilder()
+    .setName('role-panel')
+    .setDescription('ส่งกล่องปุ่มกดรับยศลงห้องนี้ (เช่น ยศ Member)')
+    .addRoleOption((opt) => opt.setName('role').setDescription('ยศที่จะแจกเมื่อกดปุ่ม').setRequired(true))
+    .addStringOption((opt) => opt.setName('title').setDescription('หัวข้อกล่อง (ไม่ใส่ = ใช้ค่าเริ่มต้น)').setRequired(false))
+    .addStringOption((opt) => opt.setName('button_label').setDescription('ข้อความบนปุ่ม (ไม่ใส่ = ใช้ค่าเริ่มต้น)').setRequired(false))
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
 ];
 
 async function syncGuildCommands(c, guildId) {
@@ -228,9 +340,11 @@ async function syncGuildCommands(c, guildId) {
   });
 }
 
-function createClient(withMessageContent) {
+function createClient(withPrivileged) {
   const intents = [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages];
-  if (withMessageContent) intents.push(GatewayIntentBits.MessageContent);
+  if (withPrivileged) {
+    intents.push(GatewayIntentBits.GuildMembers, GatewayIntentBits.MessageContent);
+  }
   return new Client({ intents });
 }
 
@@ -242,21 +356,33 @@ function attachHandlers(c) {
     for (const [gid, g] of c.guilds.cache) {
       try {
         await syncGuildCommands(c, gid);
-        console.log(`✅ ลงทะเบียนคำสั่งในเซิร์ฟ: ${g.name} (${gid})`);
+        console.log(`✅ ลงทะเบียนคำสั่งครบ (Ticket + Welcome + Role) ในเซิร์ฟ: ${g.name}`);
       } catch (err) {
         console.error(`⚠️ ลงทะเบียนคำสั่งใน ${g.name} ไม่สำเร็จ:`, err.message);
       }
     }
-    console.log('💡 ในดิสใหม่: พิมพ์ /ticket-setup เพื่อตั้งค่า แล้วพิมพ์ /ticket-panel ในห้อง Ticket ได้เลย!');
   });
 
-  // ถ้าย้ายหรือเชิญบอทเข้าเซิร์ฟใหม่ ลงทะเบียนคำสั่งให้ทันทีอัตโนมัติ
   c.on('guildCreate', async (guild) => {
     try {
       await syncGuildCommands(c, guild.id);
-      console.log(`🆕 เข้าเซิร์ฟใหม่และลงทะเบียนคำสั่งแล้ว: ${guild.name} (${guild.id})`);
+      console.log(`🆕 เข้าเซิร์ฟใหม่และลงทะเบียนคำสั่งแล้ว: ${guild.name}`);
     } catch (err) {
       console.error(`⚠️ sync guildCreate ล้มเหลว:`, err.message);
+    }
+  });
+
+  // ต้อนรับสมาชิกใหม่
+  c.on('guildMemberAdd', async (member) => {
+    try {
+      const gState = getGuildState(state, member.guild.id);
+      const chId = gState.welcome?.channelId;
+      if (!chId) return;
+      const ch = member.guild.channels.cache.get(chId);
+      if (!ch) return;
+      await ch.send(buildWelcomePayload(member, gState));
+    } catch (err) {
+      console.error('⚠️ ส่งข้อความต้อนรับไม่สำเร็จ:', err.message);
     }
   });
 
@@ -311,16 +437,16 @@ async function handleInteraction(interaction) {
 
         saveState(state);
 
-        const summary = [
-          '✅ **ตั้งค่า Ticket สำหรับเซิร์ฟเวอร์นี้เรียบร้อย!**',
-          `• หมวดเก็บ Ticket: ${gState.categoryId ? `<#${gState.categoryId}>` : 'สร้างอัตโนมัติ'}`,
-          `• ห้องเก็บ Transcript Log: ${gState.logChannelId ? `<#${gState.logChannelId}>` : 'ยังไม่ได้ตั้ง (ไม่ส่ง Log)'}`,
-          `• ยศแอดมิน: ${gState.staffRoleIds.length ? gState.staffRoleIds.map((id) => `<@&${id}>`).join(', ') : 'ใช้สิทธิ์ Administrator อัตโนมัติ'}`,
-          '',
-          '👉 ขั้นต่อไป: ไปที่ห้องเปิด Ticket แล้วพิมพ์ **`/ticket-panel`** ได้เลยครับ!',
-        ].join('\n');
-
-        return interaction.editReply({ content: summary });
+        return interaction.editReply({
+          content: [
+            '✅ **ตั้งค่า Ticket เรียบร้อย!**',
+            `• หมวดเก็บ Ticket: <#${gState.categoryId}>`,
+            `• ห้อง Log: ${gState.logChannelId ? `<#${gState.logChannelId}>` : 'ยังไม่ได้ตั้ง'}`,
+            `• ยศแอดมิน: ${gState.staffRoleIds.length ? gState.staffRoleIds.map((id) => `<@&${id}>`).join(', ') : 'Administrator'}`,
+            '',
+            '👉 พิมพ์ **`/ticket-panel`** ในห้อง Ticket เพื่อวางปุ่มได้เลยครับ!',
+          ].join('\n'),
+        });
       }
 
       if (interaction.commandName === 'ticket-panel') {
@@ -328,9 +454,56 @@ async function handleInteraction(interaction) {
           return interaction.reply({ content: '❌ เฉพาะแอดมินเท่านั้นครับ', flags: MessageFlags.Ephemeral });
         }
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-        const payload = buildPanelPayload(interaction.guild);
-        await interaction.channel.send(payload);
+        await interaction.channel.send(buildTicketPanelPayload(interaction.guild));
         return interaction.editReply({ content: '✅ ส่งหน้า Panel เปิด Ticket ลงห้องนี้เรียบร้อยแล้วครับ!' });
+      }
+
+      if (interaction.commandName === 'welcome-setup') {
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        const wCh = interaction.options.getChannel('channel', true);
+        const readCh = interaction.options.getChannel('read_channel');
+        const roleCh = interaction.options.getChannel('role_channel');
+
+        gState.welcome = {
+          channelId: wCh.id,
+          readChannelId: readCh?.id || null,
+          roleChannelId: roleCh?.id || null,
+        };
+        saveState(state);
+
+        return interaction.editReply({
+          content: [
+            '✅ **ตั้งค่าระบบต้อนรับ (Welcome) เรียบร้อย!**',
+            `• ห้องต้อนรับ: <#${wCh.id}>`,
+            `• ห้องอ่านก่อน: ${readCh ? `<#${readCh.id}>` : '-'}`,
+            `• ห้องรับยศ: ${roleCh ? `<#${roleCh.id}>` : '-'}`,
+            '',
+            '👉 ลองพิมพ์ **`/welcome-test`** เพื่อดูตัวอย่างการ์ดต้อนรับได้เลยครับ!',
+          ].join('\n'),
+        });
+      }
+
+      if (interaction.commandName === 'welcome-test') {
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        const targetId = gState.welcome?.channelId || interaction.channelId;
+        const targetCh = interaction.guild.channels.cache.get(targetId) || interaction.channel;
+        await targetCh.send(buildWelcomePayload(interaction.member, gState));
+        return interaction.editReply({ content: `✅ ส่งการ์ดต้อนรับตัวอย่างไปที่ <#${targetCh.id}> เรียบร้อยครับ!` });
+      }
+
+      if (interaction.commandName === 'role-panel') {
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        const role = interaction.options.getRole('role', true);
+        const title = interaction.options.getString('title');
+        const btnLabel = interaction.options.getString('button_label');
+
+        if (role.managed || role.id === interaction.guild.id) {
+          return interaction.editReply({ content: '❌ ไม่สามารถใช้ยศ @everyone หรือยศของบอทได้ครับ' });
+        }
+        await interaction.channel.send(buildRolePanelPayload(interaction.guild, role, title, btnLabel));
+        return interaction.editReply({
+          content: `✅ ส่งกล่องปุ่มรับยศ <@&${role.id}> เรียบร้อยครับ!\n*(อย่าลืมเช็กว่ายศของบอทอยู่สูงกว่ายศนี้ใน Server Settings → Roles นะครับ)*`,
+        });
       }
 
       if (interaction.commandName === 'ticket-add') {
@@ -338,11 +511,7 @@ async function handleInteraction(interaction) {
         if (!rec) return interaction.reply({ content: '❌ ใช้คำสั่งนี้ได้เฉพาะในห้อง Ticket เท่านั้นครับ', flags: MessageFlags.Ephemeral });
         const target = interaction.options.getUser('user', true);
         await interaction.channel.permissionOverwrites.edit(target.id, {
-          ViewChannel: true,
-          SendMessages: true,
-          ReadMessageHistory: true,
-          AttachFiles: true,
-          EmbedLinks: true,
+          ViewChannel: true, SendMessages: true, ReadMessageHistory: true, AttachFiles: true, EmbedLinks: true,
         });
         return interaction.reply({ content: `✅ เพิ่ม <@${target.id}> เข้าห้อง Ticket เรียบร้อยครับ` });
       }
@@ -370,7 +539,31 @@ async function handleInteraction(interaction) {
     if (!interaction.isButton()) return;
     const id = interaction.customId;
 
-    // 1) เปิด Ticket ใหม่
+    // A) ปุ่มกดรับยศ (Role Claim)
+    if (id.startsWith('role_claim:')) {
+      const roleId = id.split(':')[1];
+      const role = interaction.guild.roles.cache.get(roleId);
+      if (!role) {
+        return interaction.reply({ content: '❌ ไม่พบยศนี้ในเซิร์ฟเวอร์แล้วครับ กรุณาแจ้งแอดมิน', flags: MessageFlags.Ephemeral });
+      }
+      if (interaction.member.roles.cache.has(roleId)) {
+        return interaction.reply({ content: `✅ คุณมียศ <@&${roleId}> อยู่แล้วครับ`, flags: MessageFlags.Ephemeral });
+      }
+      try {
+        await interaction.member.roles.add(roleId);
+        return interaction.reply({
+          content: `🎉 รับยศ <@&${roleId}> เรียบร้อยแล้วครับ! ห้องทั้งหมดของร้านปลดล็อกแล้ว`,
+          flags: MessageFlags.Ephemeral,
+        });
+      } catch (e) {
+        return interaction.reply({
+          content: '⚠️ บอทใส่ยศไม่ได้ (กรุณาให้แอดมินลากยศของบอทขึ้นให้อยู่สูงกว่ายศนี้ใน Server Settings → Roles)',
+          flags: MessageFlags.Ephemeral,
+        });
+      }
+    }
+
+    // B) เปิด Ticket ใหม่
     if (id.startsWith('ticket_open:')) {
       const typeKey = id.split(':')[1];
       const typeInfo = cfg.types[typeKey] || Object.values(cfg.types)[0];
@@ -386,7 +579,6 @@ async function handleInteraction(interaction) {
       }
 
       await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-
       const categoryId = await ensureTicketCategory(interaction.guild, gState, cfg);
 
       let nextNum = Number(gState.lastNumber || 0) + 1;
@@ -401,38 +593,18 @@ async function handleInteraction(interaction) {
         { id: interaction.guild.id, deny: [PermissionFlagsBits.ViewChannel] },
         {
           id: interaction.user.id,
-          allow: [
-            PermissionFlagsBits.ViewChannel,
-            PermissionFlagsBits.SendMessages,
-            PermissionFlagsBits.ReadMessageHistory,
-            PermissionFlagsBits.AttachFiles,
-            PermissionFlagsBits.EmbedLinks,
-          ],
+          allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.AttachFiles, PermissionFlagsBits.EmbedLinks],
         },
         {
           id: client.user.id,
-          allow: [
-            PermissionFlagsBits.ViewChannel,
-            PermissionFlagsBits.SendMessages,
-            PermissionFlagsBits.ManageChannels,
-            PermissionFlagsBits.ManageMessages,
-            PermissionFlagsBits.ReadMessageHistory,
-            PermissionFlagsBits.AttachFiles,
-          ],
+          allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ManageChannels, PermissionFlagsBits.ManageMessages, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.AttachFiles],
         },
       ];
       for (const rid of gState.staffRoleIds || []) {
         if (interaction.guild.roles.cache.has(rid)) {
           overwrites.push({
             id: rid,
-            allow: [
-              PermissionFlagsBits.ViewChannel,
-              PermissionFlagsBits.SendMessages,
-              PermissionFlagsBits.ReadMessageHistory,
-              PermissionFlagsBits.AttachFiles,
-              PermissionFlagsBits.EmbedLinks,
-              PermissionFlagsBits.ManageMessages,
-            ],
+            allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.AttachFiles, PermissionFlagsBits.EmbedLinks, PermissionFlagsBits.ManageMessages],
           });
         }
       }
@@ -494,7 +666,7 @@ async function handleInteraction(interaction) {
       return interaction.editReply({ content: `✅ เปิดห้อง Ticket เรียบร้อยแล้วครับ → <#${ticketCh.id}>` });
     }
 
-    // 2) แอดมินกดรับเรื่อง
+    // C) แอดมินกดรับเรื่อง
     if (id === 'ticket_claim') {
       if (!isStaff(interaction.member, gState)) {
         return interaction.reply({ content: '❌ ปุ่มนี้สำหรับแอดมินเท่านั้นครับ', flags: MessageFlags.Ephemeral });
@@ -519,7 +691,7 @@ async function handleInteraction(interaction) {
       return interaction.channel.send({ content: `🙋 แอดมิน <@${interaction.user.id}> รับเรื่อง Ticket นี้แล้วครับ` });
     }
 
-    // 3) ขอยืนยันปิด Ticket
+    // D) ปิด Ticket
     if (id === 'ticket_close_ask') {
       const rec = gState.tickets[interaction.channelId];
       if (!rec) return interaction.reply({ content: '❌ ไม่พบข้อมูล Ticket นี้', flags: MessageFlags.Ephemeral });
@@ -537,7 +709,6 @@ async function handleInteraction(interaction) {
       return interaction.message.delete().catch(() => interaction.update({ content: 'ยกเลิกแล้วครับ', components: [] }));
     }
 
-    // 4) ยืนยันปิด Ticket + ส่ง Transcript เข้าห้อง Log (ถ้าตั้งค่าไว้)
     if (id === 'ticket_close_confirm') {
       const rec = gState.tickets[interaction.channelId];
       if (!rec) return interaction.reply({ content: '❌ ไม่พบข้อมูล Ticket นี้', flags: MessageFlags.Ephemeral });
@@ -550,10 +721,7 @@ async function handleInteraction(interaction) {
       rec.closedAt = new Date().toISOString();
       saveState(state);
 
-      await interaction.channel.permissionOverwrites
-        .edit(rec.userId, { ViewChannel: false, SendMessages: false })
-        .catch(() => {});
-
+      await interaction.channel.permissionOverwrites.edit(rec.userId, { ViewChannel: false, SendMessages: false }).catch(() => {});
       if (!interaction.channel.name.endsWith('✅')) {
         await interaction.channel.setName(`${interaction.channel.name}✅`).catch(() => {});
       }
@@ -593,7 +761,6 @@ async function handleInteraction(interaction) {
       return interaction.channel.send({ embeds: [closedEmbed], components: [staffRow] });
     }
 
-    // 5) เปิด Ticket อีกครั้ง
     if (id === 'ticket_reopen') {
       if (!isStaff(interaction.member, gState)) {
         return interaction.reply({ content: '❌ เฉพาะแอดมินเท่านั้นครับ', flags: MessageFlags.Ephemeral });
@@ -614,7 +781,6 @@ async function handleInteraction(interaction) {
       return interaction.channel.send({ content: `🔓 แอดมิน <@${interaction.user.id}> เปิด Ticket นี้ใหม่อีกครั้งแล้วครับ <@${rec.userId}>` });
     }
 
-    // 6) ลบห้องถาวร
     if (id === 'ticket_delete') {
       if (!isStaff(interaction.member, gState)) {
         return interaction.reply({ content: '❌ เฉพาะแอดมินเท่านั้นครับ', flags: MessageFlags.Ephemeral });
@@ -642,7 +808,8 @@ async function start() {
     await client.login(token);
   } catch (err) {
     if (String(err?.message || '').toLowerCase().includes('disallowed intents')) {
-      console.warn('⚠️ ยังไม่ได้เปิด Message Content Intent ใน Developer Portal — กำลังสลับเข้าโหมดมาตรฐานให้แทน...');
+      console.warn('⚠️ ยังไม่ได้เปิด Server Members Intent / Message Content Intent ใน Developer Portal — กำลังเข้าโหมดพื้นฐานแทน...');
+      console.warn('💡 เปิดทั้ง 2 ตัวที่ discord.com/developers/applications -> Bot เพื่อใช้งานระบบต้อนรับและ Transcript ครบ 100%');
       client.destroy();
       client = createClient(false);
       attachHandlers(client);

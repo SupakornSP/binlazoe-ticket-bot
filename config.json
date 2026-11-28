@@ -2,13 +2,25 @@
   "shopName": "ʙɪɴʟᴀᴢᴏᴇ ꜱᴛᴏʀᴇ",
   "accentColor": "#E10600",
   "bannerPath": "./assets/ticket.gif",
+  "welcomeBannerPath": "./assets/welcome.gif",
   "mascotPath": "./assets/BLZ-mascot.png",
   "defaultTicketCategoryName": "[𝑡𝑖𝑐𝑘𝑒𝑡𝑠]",
-  "defaultTicketLogName": "ticket-log",
   "panel": {
     "title": "{EMO:blz_t_ticket:🎫}  BINLAZOE STORE · TICKET SUPPORT",
     "description": "**กดปุ่มด้านล่างตามหัวข้อที่ต้องการ เพื่อเปิดห้องคุยส่วนตัวกับแอดมินครับ**\n\n> {EMO:bz_cart:🛒} **สั่งซื้อ Noah IX** ─ สอบถาม / โอนเงินส่งสลิป / รับคีย์\n> {EMO:bz_palette:🎨} **สั่งซื้อ Reshade** ─ สอบถาม / สั่งซื้อชุดแต่งภาพ\n> {EMO:bz_tools:🛠️} **แจ้งปัญหา / ย้ายเครื่อง / สอบถาม** ─ แนบภาพหน้าจอแจ้งแอดมินได้เลย\n\n{EMO:bz_alert:⚠️} แอดมินแจ้งเลขบัญชีเฉพาะในห้อง Ticket เท่านั้น ไม่มีทัก DM ไปขอเงินทุกกรณี",
     "footer": "BINLAZOEEMPIRE · เปิดได้ทีละ 1 Ticket ต่อ 1 คน"
+  },
+  "rolePanel": {
+    "title": "{EMO:bz_crown:👑}  รับยศเข้าชมร้าน BINLAZOE STORE",
+    "description": "**กดปุ่มด้านล่างครั้งเดียว เพื่อรับยศและปลดล็อกห้องทั้งหมดของร้านครับ**\n\n> {EMO:bz_unlock:🔓} เข้าดูห้องสินค้า **Noah IX** · **Reshade** · **get free** · **Ticket** · **พูดคุย & รีวิว** ครบทุกห้อง\n> {EMO:bz_check:✅} กดครั้งเดียวจบ ไม่ต้องรออนุมัติ",
+    "buttonLabel": "กดรับยศเข้าชมร้าน",
+    "emojiName": "bz_check",
+    "emojiFallback": "✅",
+    "footer": "BINLAZOEEMPIRE · กดปุ่มด้านล่างเพื่อรับยศ"
+  },
+  "welcome": {
+    "title": "{EMO:blz_h_hello:👋}  ยินดีต้อนรับสู่ BINLAZOE STORE!",
+    "description": "สวัสดีคุณ {USER} ขอบคุณที่แวะเข้ามาเป็นส่วนหนึ่งของ **{SHOP}** {EMO:bz_fire:🔥}\n\n> {EMO:bz_book:📖} อ่านข้อมูลและเงื่อนไขร้าน: {READ}\n> {EMO:bz_tag:🎭} กดรับยศเพื่อเปิดห้องทั้งหมด: {ROLES}\n\nสมาชิกคนที่ **#{COUNT}** ของเซิร์ฟเวอร์"
   },
   "types": {
     "noah": {
