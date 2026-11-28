@@ -106,9 +106,9 @@ function isStaff(member, gState) {
 }
 
 // ============================================================
-//  1) TICKET PANEL BUILDER
+//  1) TICKET PANEL BUILDER (มินิมอลคลีน · ข้อความสั้น · รูปใหญ่เต็มกรอบ)
 // ============================================================
-function buildTicketPanelPayload(guild) {
+function buildTicketPanelPayload(guild, imageChoice = 'gif') {
   const cfg = loadConfig();
   const files = [];
   const embed = new EmbedBuilder()
@@ -117,17 +117,11 @@ function buildTicketPanelPayload(guild) {
     .setDescription(renderText(cfg.panel.description, guild))
     .setFooter({ text: cfg.panel.footer || cfg.shopName });
 
-  const mascotFile = resolveAsset(cfg.mascotPath);
-  if (mascotFile) {
-    const name = path.basename(mascotFile);
-    files.push(new AttachmentBuilder(mascotFile, { name }));
-    embed.setThumbnail(`attachment://${name}`);
-  }
-
-  const bannerFile = resolveAsset(cfg.bannerPath);
-  if (bannerFile) {
-    const name = path.basename(bannerFile);
-    files.push(new AttachmentBuilder(bannerFile, { name }));
+  const chosenPath = imageChoice === 'mascot' ? cfg.mascotPath : cfg.bannerPath;
+  const imgFile = resolveAsset(chosenPath) || resolveAsset(cfg.bannerPath) || resolveAsset(cfg.mascotPath);
+  if (imgFile) {
+    const name = path.basename(imgFile);
+    files.push(new AttachmentBuilder(imgFile, { name }));
     embed.setImage(`attachment://${name}`);
   }
 
@@ -163,32 +157,32 @@ function buildTicketActionRow(claimedByName = null) {
 }
 
 // ============================================================
-//  2) ROLE CLAIM PANEL BUILDER
+//  2) ROLE CLAIM PANEL BUILDER (มินิมอลคลีน)
 // ============================================================
 function buildRolePanelPayload(guild, role, customTitle, customLabel) {
   const cfg = loadConfig();
   const rp = cfg.rolePanel || {};
   const files = [];
 
-  const title = renderText(customTitle || rp.title || 'รับยศเข้าชมร้าน', guild);
-  const desc = renderText(rp.description || 'กดปุ่มด้านล่างเพื่อรับยศและเปิดดูห้องทั้งหมดครับ', guild);
+  const title = renderText(customTitle || rp.title || 'Verify · รับยศ', guild);
+  const desc = renderText(rp.description || '╰ ╮ ‧ กดปุ่มด้านล่างเพื่อรับยศ ✨', guild);
 
   const embed = new EmbedBuilder()
     .setColor(cfg.accentColor || '#E10600')
     .setTitle(title)
-    .setDescription(`${desc}\n\n> ยศที่จะได้รับ: <@&${role.id}>`)
+    .setDescription(desc)
     .setFooter({ text: rp.footer || cfg.shopName });
 
   const mascotFile = resolveAsset(cfg.mascotPath);
   if (mascotFile) {
     const name = path.basename(mascotFile);
     files.push(new AttachmentBuilder(mascotFile, { name }));
-    embed.setThumbnail(`attachment://${name}`);
+    embed.setImage(`attachment://${name}`);
   }
 
   const btn = new ButtonBuilder()
     .setCustomId(`role_claim:${role.id}`)
-    .setLabel(customLabel || rp.buttonLabel || `รับยศ ${role.name}`)
+    .setLabel(customLabel || rp.buttonLabel || `รับยศ`)
     .setStyle(ButtonStyle.Success);
   const emo = resolveButtonEmoji(guild, rp.emojiName, rp.emojiFallback || '✅');
   if (emo) btn.setEmoji(emo);
@@ -197,7 +191,7 @@ function buildRolePanelPayload(guild, role, customTitle, customLabel) {
 }
 
 // ============================================================
-//  3) WELCOME CARD BUILDER
+//  3) WELCOME CARD BUILDER (สไตล์การ์ดต้อนรับคลีน + ไอคอนร้าน + welcome-join.gif)
 // ============================================================
 function buildWelcomePayload(member, gState) {
   const cfg = loadConfig();
@@ -205,22 +199,25 @@ function buildWelcomePayload(member, gState) {
   const guild = member.guild;
   const files = [];
 
-  const readMention = gState.welcome?.readChannelId ? `<#${gState.welcome.readChannelId}>` : 'ห้องอ่านก่อน';
-  const roleMention = gState.welcome?.roleChannelId ? `<#${gState.welcome.roleChannelId}>` : 'ห้องรับยศ';
+  const readLine = gState.welcome?.readChannelId ? `\n${renderText('{EMO:bz_book:📖}', guild)} ‧ อ่านก่อน 〃 <#${gState.welcome.readChannelId}>` : '';
+  const roleMention = gState.welcome?.roleChannelId ? `<#${gState.welcome.roleChannelId}>` : '#Role';
 
-  const desc = renderText(w.description || 'ยินดีต้อนรับ {USER} สู่ **{SHOP}**!', guild)
+  const desc = renderText(w.description || 'ยินดีต้อนรับคุณ 〃 {USER}', guild)
     .replaceAll('{USER}', `<@${member.id}>`)
     .replaceAll('{SHOP}', cfg.shopName)
-    .replaceAll('{READ}', readMention)
     .replaceAll('{ROLES}', roleMention)
+    .replaceAll('{READ_LINE}', readLine)
     .replaceAll('{COUNT}', String(guild.memberCount || 0));
 
   const embed = new EmbedBuilder()
     .setColor(cfg.accentColor || '#E10600')
-    .setTitle(renderText(w.title || `ยินดีต้อนรับสู่ ${cfg.shopName}`, guild))
+    .setAuthor({
+      name: cfg.shopName,
+      iconURL: guild.iconURL({ size: 128 }) || undefined,
+    })
     .setDescription(desc)
     .setThumbnail(member.user.displayAvatarURL({ size: 256 }))
-    .setFooter({ text: `${cfg.shopName} · ยินดีต้อนรับสมาชิกใหม่` })
+    .setFooter({ text: w.footer || '・ ・ ・ ☆ ・ ・ ・ ☆ ・ ・ ・ ☆ ・ ・ ・' })
     .setTimestamp();
 
   const wBanner = resolveAsset(cfg.welcomeBannerPath);
@@ -230,7 +227,7 @@ function buildWelcomePayload(member, gState) {
     embed.setImage(`attachment://${name}`);
   }
 
-  return { content: `🎉 ยินดีต้อนรับ <@${member.id}> เข้าสู่ **${cfg.shopName}** ครับ!`, embeds: [embed], files };
+  return { embeds: [embed], files };
 }
 
 async function generateTranscript(channel, shopName) {
@@ -286,7 +283,17 @@ const commands = [
 
   new SlashCommandBuilder()
     .setName('ticket-panel')
-    .setDescription('ส่งหน้า Panel เปิด Ticket ลงห้องนี้')
+    .setDescription('ส่งหน้า Panel เปิด Ticket แบบมินิมอลลงห้องนี้')
+    .addStringOption((opt) =>
+      opt
+        .setName('image')
+        .setDescription('เลือกรูปที่จะโชว์บนกล่อง (ค่าเริ่มต้น = แบนเนอร์ขยับได้)')
+        .addChoices(
+          { name: 'แบนเนอร์ GIF ขยับได้ (ticket.gif)', value: 'gif' },
+          { name: 'รูปมาสคอต (BLZ-mascot.png)', value: 'mascot' }
+        )
+        .setRequired(false)
+    )
     .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
 
   new SlashCommandBuilder()
@@ -454,7 +461,8 @@ async function handleInteraction(interaction) {
           return interaction.reply({ content: '❌ เฉพาะแอดมินเท่านั้นครับ', flags: MessageFlags.Ephemeral });
         }
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-        await interaction.channel.send(buildTicketPanelPayload(interaction.guild));
+        const imgChoice = interaction.options.getString('image') || 'gif';
+        await interaction.channel.send(buildTicketPanelPayload(interaction.guild, imgChoice));
         return interaction.editReply({ content: '✅ ส่งหน้า Panel เปิด Ticket ลงห้องนี้เรียบร้อยแล้วครับ!' });
       }
 
@@ -638,29 +646,15 @@ async function handleInteraction(interaction) {
       const welcomeEmbed = new EmbedBuilder()
         .setColor(cfg.accentColor || '#E10600')
         .setTitle(renderText(typeInfo.title, interaction.guild))
-        .setDescription(
-          `สวัสดีครับ <@${interaction.user.id}> ยินดีต้อนรับสู่ **${cfg.shopName}**\n\n${renderText(typeInfo.guide, interaction.guild)}\n\n> ${renderText('{EMO:bz_alert:⚠️}', interaction.guild)} แอดมินจะเข้ามาตอบในห้องนี้เร็วที่สุดครับ`
-        )
-        .addFields(
-          { name: 'หมายเลข Ticket', value: `\`#${padded}\``, inline: true },
-          { name: 'หัวข้อ', value: typeInfo.label, inline: true },
-          { name: 'สถานะ', value: '🟢 รอแอดมินรับเรื่อง', inline: true }
-        )
+        .setDescription(`สวัสดี <@${interaction.user.id}> · Ticket \`#${padded}\`\n\n${renderText(typeInfo.guide, interaction.guild)}`)
+        .addFields({ name: 'สถานะ', value: '🟢 รอแอดมินรับเรื่อง', inline: true })
+        .setFooter({ text: cfg.shopName })
         .setTimestamp();
-
-      const files = [];
-      const mascotFile = resolveAsset(cfg.mascotPath);
-      if (mascotFile) {
-        const name = path.basename(mascotFile);
-        files.push(new AttachmentBuilder(mascotFile, { name }));
-        welcomeEmbed.setThumbnail(`attachment://${name}`);
-      }
 
       await ticketCh.send({
         content: `<@${interaction.user.id}> ${staffPing}`.trim(),
         embeds: [welcomeEmbed],
         components: [buildTicketActionRow(null)],
-        files,
       });
 
       return interaction.editReply({ content: `✅ เปิดห้อง Ticket เรียบร้อยแล้วครับ → <#${ticketCh.id}>` });
