@@ -139,21 +139,33 @@ function buildTicketPanelPayload(guild, imageChoice = 'gif') {
   return { embeds: [embed], components: [row], files };
 }
 
-function buildTicketActionRow(claimedByName = null) {
+function buildTicketActionRow(guild, claimedByName = null) {
   const claimBtn = new ButtonBuilder()
     .setCustomId('ticket_claim')
     .setLabel(claimedByName ? `รับเรื่องโดย ${claimedByName}` : 'รับเรื่อง (แอดมิน)')
-    .setEmoji('🙋')
-    .setStyle(claimedByName ? ButtonStyle.Success : ButtonStyle.Primary)
+    .setStyle(claimedByName ? ButtonStyle.Secondary : ButtonStyle.Danger)
     .setDisabled(Boolean(claimedByName));
+  const claimEmo = resolveButtonEmoji(guild, 'blz_h_ready', '🙋');
+  if (claimEmo) claimBtn.setEmoji(claimEmo);
 
   const closeBtn = new ButtonBuilder()
     .setCustomId('ticket_close_ask')
     .setLabel('ปิด Ticket')
-    .setEmoji('🔒')
-    .setStyle(ButtonStyle.Danger);
+    .setStyle(ButtonStyle.Secondary);
+  const closeEmo = resolveButtonEmoji(guild, 'blz_h_wave', '🔒');
+  if (closeEmo) closeBtn.setEmoji(closeEmo);
 
   return new ActionRowBuilder().addComponents(claimBtn, closeBtn);
+}
+
+function makeTicketChannelSlug(member, user) {
+  const raw = (member?.displayName || user?.username || 'user').normalize('NFKC');
+  const slug = raw
+    .toLowerCase()
+    .replace(/[^a-z0-9\u0E00-\u0E7F]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60);
+  return slug || String(user?.id || 'member').slice(-6);
 }
 
 // ============================================================
@@ -436,8 +448,10 @@ async function ensureTicketCategory(guild, gState, cfg) {
   if (gState.categoryId && guild.channels.cache.has(gState.categoryId)) {
     return gState.categoryId;
   }
+  const targetName = cfg.defaultTicketCategoryName || '[𝑡𝑖𝑐𝑘𝑒𝑡𝑠]';
+  // ใช้เฉพาะหมวดใหม่ [𝑡𝑖𝑐𝑘𝑒𝑡𝑠] (ไม่ดึงหมวดเก่า ˚ ⊹ . #tickets . ° ✦ มาปน)
   const existing = guild.channels.cache.find(
-    (ch) => ch.type === ChannelType.GuildCategory && (ch.name.toLowerCase().includes('tickets') || ch.name === cfg.defaultTicketCategoryName)
+    (ch) => ch.type === ChannelType.GuildCategory && ch.name === targetName
   );
   if (existing) {
     gState.categoryId = existing.id;
@@ -445,7 +459,7 @@ async function ensureTicketCategory(guild, gState, cfg) {
     return existing.id;
   }
   const created = await guild.channels.create({
-    name: cfg.defaultTicketCategoryName || '[𝑡𝑖𝑐𝑘𝑒𝑡𝑠]',
+    name: targetName,
     type: ChannelType.GuildCategory,
     permissionOverwrites: [{ id: guild.id, deny: [PermissionFlagsBits.ViewChannel] }],
   });
@@ -623,13 +637,16 @@ async function handleInteraction(interaction) {
       await interaction.deferReply({ flags: MessageFlags.Ephemeral });
       const categoryId = await ensureTicketCategory(interaction.guild, gState, cfg);
 
-      let nextNum = Number(gState.lastNumber || 0) + 1;
+      const baseSlug = makeTicketChannelSlug(interaction.member, interaction.user);
       const existingNames = new Set(interaction.guild.channels.cache.map((c) => c.name));
-      while (existingNames.has(`ticket-${String(nextNum).padStart(4, '0')}`) || existingNames.has(`ticket-${String(nextNum).padStart(4, '0')}✅`)) {
-        nextNum++;
+      let chName = `ticket-${baseSlug}`;
+      let suffix = 2;
+      while (existingNames.has(chName) || existingNames.has(`${chName}✅`)) {
+        chName = `ticket-${baseSlug}-${suffix}`;
+        suffix++;
       }
+      const nextNum = Number(gState.lastNumber || 0) + 1;
       const padded = String(nextNum).padStart(4, '0');
-      const chName = `ticket-${padded}`;
 
       const overwrites = [
         { id: interaction.guild.id, deny: [PermissionFlagsBits.ViewChannel] },
@@ -681,15 +698,14 @@ async function handleInteraction(interaction) {
       const welcomeEmbed = new EmbedBuilder()
         .setColor(cfg.accentColor || '#E10600')
         .setTitle(renderText(typeInfo.title, interaction.guild))
-        .setDescription(`สวัสดี <@${interaction.user.id}> · Ticket \`#${padded}\`\n\n${renderText(typeInfo.guide, interaction.guild)}`)
-        .addFields({ name: 'สถานะ', value: '🟢 รอแอดมินรับเรื่อง', inline: true })
-        .setFooter({ text: cfg.shopName })
+        .setDescription(`สวัสดี <@${interaction.user.id}>\n\n${renderText(typeInfo.guide, interaction.guild)}`)
+        .setFooter({ text: cfg.brandFooter || 'BINLAZOEEMPIRE ✦ ALL PLAYER IS KING WEAPON' })
         .setTimestamp();
 
       await ticketCh.send({
         content: `<@${interaction.user.id}> ${staffPing}`.trim(),
         embeds: [welcomeEmbed],
-        components: [buildTicketActionRow(null)],
+        components: [buildTicketActionRow(interaction.guild, null)],
       });
 
       return interaction.editReply({ content: `✅ เปิดห้อง Ticket เรียบร้อยแล้วครับ → <#${ticketCh.id}>` });
@@ -706,18 +722,10 @@ async function handleInteraction(interaction) {
       rec.claimedBy = interaction.user.id;
       saveState(state);
 
-      const oldEmbed = interaction.message.embeds[0];
-      const updated = oldEmbed ? EmbedBuilder.from(oldEmbed) : new EmbedBuilder().setColor(cfg.accentColor || '#E10600');
-      const fields = updated.data.fields || [];
-      const statusIdx = fields.findIndex((f) => f.name === 'สถานะ');
-      if (statusIdx >= 0) fields[statusIdx] = { name: 'สถานะ', value: `🛠️ ดูแลโดย <@${interaction.user.id}>`, inline: true };
-      updated.setFields(fields);
-
       await interaction.update({
-        embeds: [updated],
-        components: [buildTicketActionRow(interaction.member.displayName)],
+        components: [buildTicketActionRow(interaction.guild, interaction.member.displayName)],
       });
-      return interaction.channel.send({ content: `🙋 แอดมิน <@${interaction.user.id}> รับเรื่อง Ticket นี้แล้วครับ` });
+      return interaction.channel.send({ content: `${renderText('{EMO:blz_h_ready:🙋}', interaction.guild)} แอดมิน <@${interaction.user.id}> รับเรื่องแล้วครับ` });
     }
 
     // D) ปิด Ticket
