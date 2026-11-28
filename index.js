@@ -190,6 +190,39 @@ function buildRolePanelPayload(guild, role, customTitle, customLabel) {
   return { embeds: [embed], components: [new ActionRowBuilder().addComponents(btn)], files };
 }
 
+function findChannelByHints(guild, hints, type = ChannelType.GuildText) {
+  if (!guild) return null;
+  return (
+    guild.channels.cache.find((ch) => {
+      if (ch.type !== type) return false;
+      const n = (ch.name || '').toLowerCase();
+      return hints.some((h) => n.includes(h.toLowerCase()));
+    }) || null
+  );
+}
+
+function getEffectiveLogChannel(guild, gState) {
+  if (gState.logChannelId && guild.channels.cache.has(gState.logChannelId)) {
+    return guild.channels.cache.get(gState.logChannelId);
+  }
+  return findChannelByHints(guild, ['ticket-log', 'ticketlog']);
+}
+
+function getEffectiveStaffRoleIds(guild, gState) {
+  const saved = (gState.staffRoleIds || []).filter((rid) => guild.roles.cache.has(rid));
+  if (saved.length > 0) return saved;
+  return guild.roles.cache
+    .filter((r) => !r.managed && /owner|admin|𝑜𝑤𝑛𝑒𝑟|𝑎𝑑𝑚𝑖𝑛|𝑂𝑤𝑛𝑒𝑟|𝐴𝑑𝑚𝑖𝑛/i.test(r.name))
+    .map((r) => r.id);
+}
+
+function getEffectiveWelcomeChannel(guild, gState) {
+  if (gState.welcome?.channelId && guild.channels.cache.has(gState.welcome.channelId)) {
+    return guild.channels.cache.get(gState.welcome.channelId);
+  }
+  return findChannelByHints(guild, ['𝑤𝑒𝑙𝑐𝑜𝑚𝑒', 'welcome']);
+}
+
 // ============================================================
 //  3) WELCOME CARD BUILDER (สไตล์การ์ดต้อนรับคลีน + ไอคอนร้าน + welcome-join.gif)
 // ============================================================
@@ -200,7 +233,11 @@ function buildWelcomePayload(member, gState) {
   const files = [];
 
   const readLine = gState.welcome?.readChannelId ? `\n${renderText('{EMO:bz_book:📖}', guild)} ‧ อ่านก่อน 〃 <#${gState.welcome.readChannelId}>` : '';
-  const roleMention = gState.welcome?.roleChannelId ? `<#${gState.welcome.roleChannelId}>` : '#Role';
+  const autoRoleCh = findChannelByHints(guild, ['𝑅𝑜𝑙𝑒', '𝑟𝑜𝑙𝑒', 'role', 'รับยศ']);
+  const roleChId = (gState.welcome?.roleChannelId && guild.channels.cache.has(gState.welcome.roleChannelId))
+    ? gState.welcome.roleChannelId
+    : autoRoleCh?.id || null;
+  const roleMention = roleChId ? `<#${roleChId}>` : '#Role';
 
   const desc = renderText(w.description || 'ยินดีต้อนรับคุณ 〃 {USER}', guild)
     .replaceAll('{USER}', `<@${member.id}>`)
@@ -217,7 +254,7 @@ function buildWelcomePayload(member, gState) {
     })
     .setDescription(desc)
     .setThumbnail(member.user.displayAvatarURL({ size: 256 }))
-    .setFooter({ text: w.footer || '・ ・ ・ ☆ ・ ・ ・ ☆ ・ ・ ・ ☆ ・ ・ ・' })
+    .setFooter({ text: w.footer || 'BINLAZOEEMPIRE ✦ ALL PLAYER IS KING WEAPON' })
     .setTimestamp();
 
   const wBanner = resolveAsset(cfg.welcomeBannerPath);
@@ -379,13 +416,11 @@ function attachHandlers(c) {
     }
   });
 
-  // ต้อนรับสมาชิกใหม่
+  // ต้อนรับสมาชิกใหม่ (หาห้อง welcome อัตโนมัติแม้หลัง Deploy ใหม่)
   c.on('guildMemberAdd', async (member) => {
     try {
       const gState = getGuildState(state, member.guild.id);
-      const chId = gState.welcome?.channelId;
-      if (!chId) return;
-      const ch = member.guild.channels.cache.get(chId);
+      const ch = getEffectiveWelcomeChannel(member.guild, gState);
       if (!ch) return;
       await ch.send(buildWelcomePayload(member, gState));
     } catch (err) {
@@ -493,8 +528,7 @@ async function handleInteraction(interaction) {
 
       if (interaction.commandName === 'welcome-test') {
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-        const targetId = gState.welcome?.channelId || interaction.channelId;
-        const targetCh = interaction.guild.channels.cache.get(targetId) || interaction.channel;
+        const targetCh = getEffectiveWelcomeChannel(interaction.guild, gState) || interaction.channel;
         await targetCh.send(buildWelcomePayload(interaction.member, gState));
         return interaction.editReply({ content: `✅ ส่งการ์ดต้อนรับตัวอย่างไปที่ <#${targetCh.id}> เรียบร้อยครับ!` });
       }
@@ -608,7 +642,8 @@ async function handleInteraction(interaction) {
           allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ManageChannels, PermissionFlagsBits.ManageMessages, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.AttachFiles],
         },
       ];
-      for (const rid of gState.staffRoleIds || []) {
+      const staffIds = getEffectiveStaffRoleIds(interaction.guild, gState);
+      for (const rid of staffIds) {
         if (interaction.guild.roles.cache.has(rid)) {
           overwrites.push({
             id: rid,
@@ -638,7 +673,7 @@ async function handleInteraction(interaction) {
       };
       saveState(state);
 
-      const staffPing = (gState.staffRoleIds || [])
+      const staffPing = staffIds
         .filter((rid) => interaction.guild.roles.cache.has(rid))
         .map((rid) => `<@&${rid}>`)
         .join(' ');
@@ -720,7 +755,7 @@ async function handleInteraction(interaction) {
         await interaction.channel.setName(`${interaction.channel.name}✅`).catch(() => {});
       }
 
-      const logCh = gState.logChannelId ? interaction.guild.channels.cache.get(gState.logChannelId) : null;
+      const logCh = getEffectiveLogChannel(interaction.guild, gState);
       if (logCh) {
         try {
           const buf = await generateTranscript(interaction.channel, cfg.shopName);
