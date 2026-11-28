@@ -2,18 +2,21 @@
   "shopName": "ʙɪɴʟᴀᴢᴏᴇ ꜱᴛᴏʀᴇ",
   "accentColor": "#E10600",
   "bannerPath": "./assets/ticket.gif",
+  "roleBannerPath": "./assets/role-verify.gif",
   "welcomeBannerPath": "./assets/welcome-join.gif",
   "mascotPath": "./assets/BLZ-mascot.png",
   "defaultTicketCategoryName": "[𝑡𝑖𝑐𝑘𝑒𝑡𝑠]",
   "panel": {
-    "title": "↪  {EMO:blz_t_ticket:🎫}  BINLAZOE · TICKET  {EMO:bz_fire:🔥}  ↩",
-    "description": "╰ ╮ ‧ {EMO:blz_noah_red:⚡} **สั่งซื้อ setting**\n╰ ╮ ‧ {EMO:bz_palette:🎨} **สั่งซื้อ Reshade**\n╰ ╮ ‧ {EMO:bz_tools:🛠️} **แจ้งปัญหา / สอบถาม**\n╰ ╮ ‧ {EMO:bz_alert:⚠️} **ห้ามกดเล่นทุกกรณี**",
+    "title": "↪  BINLAZOE TICKET  ↩",
+    "description": "{EMO:blz_h_hello:✨} **สนใจ Setting Reshade กดปุ่มด้านล่างเลย** {EMO:blz_h_hello:✨}\n{EMO:bz_alert:⚠️} **ห้ามกดเล่นทุกกรณี** {EMO:bz_alert:⚠️}",
     "footer": "BINLAZOEEMPIRE · เปิดได้ทีละ 1 Ticket"
   },
   "rolePanel": {
+    "accentColor": "#3B82F6",
     "title": "({EMO:bz_check:✅})  Verify · รับยศเข้าชมร้าน ₊˚",
     "description": "╰ ╮ ‧ กดปุ่มด้านล่างครั้งเดียวเพื่อรับยศ {EMO:bz_star:✨}\n╰ ╮ ‧ ปลดล็อกห้องทั้งหมดของร้านทันที {EMO:bz_star:✨}",
     "buttonLabel": "รับยศ",
+    "buttonStyle": "Primary",
     "emojiName": "bz_check",
     "emojiFallback": "✅",
     "footer": "BINLAZOE STORE"

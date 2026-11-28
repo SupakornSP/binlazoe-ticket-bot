@@ -168,22 +168,22 @@ function buildRolePanelPayload(guild, role, customTitle, customLabel) {
   const desc = renderText(rp.description || '╰ ╮ ‧ กดปุ่มด้านล่างเพื่อรับยศ ✨', guild);
 
   const embed = new EmbedBuilder()
-    .setColor(cfg.accentColor || '#E10600')
+    .setColor(rp.accentColor || cfg.accentColor || '#3B82F6')
     .setTitle(title)
     .setDescription(desc)
     .setFooter({ text: rp.footer || cfg.shopName });
 
-  const mascotFile = resolveAsset(cfg.mascotPath);
-  if (mascotFile) {
-    const name = path.basename(mascotFile);
-    files.push(new AttachmentBuilder(mascotFile, { name }));
+  const roleImg = resolveAsset(cfg.roleBannerPath) || resolveAsset(cfg.mascotPath);
+  if (roleImg) {
+    const name = path.basename(roleImg);
+    files.push(new AttachmentBuilder(roleImg, { name }));
     embed.setImage(`attachment://${name}`);
   }
 
   const btn = new ButtonBuilder()
     .setCustomId(`role_claim:${role.id}`)
     .setLabel(customLabel || rp.buttonLabel || `รับยศ`)
-    .setStyle(ButtonStyle.Success);
+    .setStyle(BUTTON_STYLES[rp.buttonStyle] ?? ButtonStyle.Primary);
   const emo = resolveButtonEmoji(guild, rp.emojiName, rp.emojiFallback || '✅');
   if (emo) btn.setEmoji(emo);
 
