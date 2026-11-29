@@ -118,7 +118,53 @@ function resolveButtonEmoji(guild, emojiName, fallback) {
 function isStaff(member, gState) {
   if (!member) return false;
   if (member.permissions?.has(PermissionFlagsBits.Administrator)) return true;
-  return (gState.staffRoleIds || []).some((rid) => member.roles?.cache?.has(rid));
+  const staffIds = getEffectiveStaffRoleIds(member.guild, gState);
+  return staffIds.some((rid) => member.roles?.cache?.has(rid));
+}
+
+// กู้คืนข้อมูล Ticket อัตโนมัติจาก topic/ชื่อห้อง (ใช้ได้แม้หลัง Deploy ใหม่บน MinNu.Cloud)
+function resolveTicketRecord(channel, gState) {
+  if (!channel) return null;
+  if (gState.tickets[channel.id]) return gState.tickets[channel.id];
+
+  const topic = channel.topic || '';
+  const m = topic.match(/Ticket\s*#(\d+)\s*\|\s*ผู้เปิด:\s*(.+?)\s*\((\d+)\)\s*\|\s*หัวข้อ:\s*(.+)/i);
+  if (m) {
+    const rec = {
+      number: m[1],
+      userTag: m[2].trim(),
+      userId: m[3],
+      typeKey: 'order',
+      typeLabel: m[4].trim(),
+      openedAt: channel.createdAt ? channel.createdAt.toISOString() : new Date().toISOString(),
+      claimedBy: null,
+      closed: channel.name.endsWith('✅'),
+    };
+    gState.tickets[channel.id] = rec;
+    saveState(state);
+    return rec;
+  }
+
+  if (channel.name?.startsWith('ticket-')) {
+    const userOw = channel.permissionOverwrites?.cache?.find(
+      (ow) => ow.type === 1 && ow.id !== client.user?.id
+    );
+    const rec = {
+      number: '0000',
+      userTag: 'unknown',
+      userId: userOw?.id || '0',
+      typeKey: 'order',
+      typeLabel: 'Ticket',
+      openedAt: channel.createdAt ? channel.createdAt.toISOString() : new Date().toISOString(),
+      claimedBy: null,
+      closed: channel.name.endsWith('✅'),
+    };
+    gState.tickets[channel.id] = rec;
+    saveState(state);
+    return rec;
+  }
+
+  return null;
 }
 
 // ============================================================
@@ -497,6 +543,86 @@ async function upsertShopControlPanel(guild, gState, statusKey, statusChannelId)
   return ctrlCh;
 }
 
+const RENAME_WINDOW_MS = 10 * 60 * 1000 + 15 * 1000; // 10 นาที 15 วิ (เผื่อระยะปลอดภัยของ Discord 2 ครั้ง/10 นาที)
+const shopRenameTrackers = new Map();
+
+function getRenameTracker(channelId) {
+  if (!shopRenameTrackers.has(channelId)) {
+    shopRenameTrackers.set(channelId, { timestamps: [], timer: null, targetName: null, inFlight: false });
+  }
+  const tr = shopRenameTrackers.get(channelId);
+  const now = Date.now();
+  tr.timestamps = tr.timestamps.filter((t) => now - t < RENAME_WINDOW_MS);
+  return tr;
+}
+
+function scheduleNextRenameFlush(channel, tr) {
+  if (tr.timer || !tr.targetName) return;
+  const now = Date.now();
+  tr.timestamps = tr.timestamps.filter((t) => now - t < RENAME_WINDOW_MS);
+  const waitMs = tr.timestamps.length >= 2
+    ? Math.max(5000, tr.timestamps[0] + RENAME_WINDOW_MS - now)
+    : 3000;
+  tr.timer = setTimeout(async () => {
+    tr.timer = null;
+    if (!tr.targetName || tr.inFlight) return;
+    const desired = tr.targetName;
+    if (channel.name === desired) {
+      tr.targetName = null;
+      return;
+    }
+    await executeSmartRename(channel, desired);
+  }, waitMs);
+}
+
+async function executeSmartRename(channel, desiredName) {
+  const tr = getRenameTracker(channel.id);
+  if (!desiredName || channel.name === desiredName) {
+    tr.targetName = null;
+    if (tr.timer) { clearTimeout(tr.timer); tr.timer = null; }
+    return { status: 'same', waitMin: 0 };
+  }
+
+  // จำชื่อล่าสุดไว้ตัวเดียว ไม่ต่อคิวซ้อนให้ค้างคูลดาวน์วนลูป
+  tr.targetName = desiredName;
+
+  if (tr.inFlight || tr.timestamps.length >= 2) {
+    scheduleNextRenameFlush(channel, tr);
+    const waitMs = tr.timestamps.length >= 2
+      ? Math.max(60000, tr.timestamps[0] + RENAME_WINDOW_MS - Date.now())
+      : 60000;
+    return { status: 'ratelimit', waitMin: Math.max(1, Math.ceil(waitMs / 60000)) };
+  }
+
+  tr.inFlight = true;
+  tr.timestamps.push(Date.now());
+  const renamePromise = channel
+    .setName(desiredName)
+    .then(() => {
+      if (tr.targetName === desiredName) tr.targetName = null;
+      return 'ok';
+    })
+    .catch(() => 'err')
+    .finally(() => {
+      tr.inFlight = false;
+      if (tr.targetName && channel.name !== tr.targetName) {
+        scheduleNextRenameFlush(channel, tr);
+      }
+    });
+
+  const res = await Promise.race([
+    renamePromise,
+    new Promise((resolve) => setTimeout(() => resolve('ratelimit'), 4000)),
+  ]);
+
+  if (res === 'ratelimit') {
+    // ถ้า Discord หน่วงจากคูลดาวน์รอบก่อน บันทึกให้ครบ 2 เพื่อกันยิงซ้ำซ้อน
+    while (tr.timestamps.length < 2) tr.timestamps.push(Date.now());
+    return { status: 'ratelimit', waitMin: 10 };
+  }
+  return { status: res, waitMin: 0 };
+}
+
 async function applyShopStatus(guild, gState, statusKey, explicitChannel = null, pingEveryone = true) {
   const cfg = loadConfig();
   const validKey = cfg.shopStatus?.[statusKey] ? statusKey : 'open';
@@ -527,20 +653,10 @@ async function applyShopStatus(guild, gState, statusKey, explicitChannel = null,
   gState.shop.channelId = statusCh.id;
   saveState(state);
 
-  // เปลี่ยนชื่อห้องแบบไม่บล็อก (Discord จำกัดเปลี่ยนชื่อห้อง 2 ครั้ง / 10 นาที)
-  let renameStatus = 'same';
-  if (stCfg.channelName && statusCh.name !== stCfg.channelName) {
-    const renameTask = statusCh
-      .setName(stCfg.channelName)
-      .then(() => 'ok')
-      .catch(() => 'err');
-    renameStatus = await Promise.race([
-      renameTask,
-      new Promise((resolve) => setTimeout(() => resolve('ratelimit'), 2500)),
-    ]);
-  }
+  // เปลี่ยนชื่อห้องแบบกันคิวซ้อน (เก็บเฉพาะสถานะล่าสุดตัวเดียว ไม่สะสมคิวคูลดาวน์)
+  const renameRes = await executeSmartRename(statusCh, stCfg.channelName);
 
-  return { statusCh, stCfg, validKey, renameStatus };
+  return { statusCh, stCfg, validKey, renameStatus: renameRes.status, renameWaitMin: renameRes.waitMin };
 }
 
 // ============================================================
@@ -667,7 +783,8 @@ const commands = [
 
   new SlashCommandBuilder()
     .setName('ticket-close')
-    .setDescription('ปิดห้อง Ticket นี้'),
+    .setDescription('ปิดห้อง Ticket นี้ (เฉพาะแอดมิน)')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages),
 
   new SlashCommandBuilder()
     .setName('welcome-setup')
@@ -903,7 +1020,7 @@ async function handleInteraction(interaction) {
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
         const chosenCh = interaction.options.getChannel('channel');
         const currentKey = gState.shop?.status || 'open';
-        const { statusCh, stCfg } = await applyShopStatus(interaction.guild, gState, currentKey, chosenCh);
+        const { statusCh, stCfg } = await applyShopStatus(interaction.guild, gState, currentKey, chosenCh, false);
         const ctrlCh = await upsertShopControlPanel(interaction.guild, gState, currentKey, statusCh.id);
         return interaction.editReply({
           content: [
@@ -936,12 +1053,12 @@ async function handleInteraction(interaction) {
         }
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
         const stateKey = interaction.options.getString('state', true);
-        const { statusCh, stCfg, renameStatus } = await applyShopStatus(interaction.guild, gState, stateKey);
+        const { statusCh, stCfg, renameStatus, renameWaitMin } = await applyShopStatus(interaction.guild, gState, stateKey);
         if (getEffectiveControlChannel(interaction.guild, gState)) {
           await upsertShopControlPanel(interaction.guild, gState, stateKey, statusCh.id).catch(() => {});
         }
         const rlNote = renameStatus === 'ratelimit'
-          ? '\n*(หมายเหตุ: การ์ดอัปเดตแล้วทันที — ส่วนชื่อห้องติดคูลดาวน์เปลี่ยนชื่อของ Discord 2 ครั้ง/10 นาที จะอัปเดตตามเมื่อคูลดาวน์หมด)*'
+          ? `\n*(การ์ด + @everyone ส่งแล้วทันที — ชื่อห้องจะเปลี่ยนเป็นสถานะล่าสุดให้อัตโนมัติในอีก ~${renameWaitMin} นาทีครับ)*`
           : '';
         return interaction.editReply({
           content: `✅ อัปเดตสถานะร้านเป็น **${stCfg.emojiFallback || ''} ${stCfg.label}** ใน <#${statusCh.id}> เรียบร้อยครับ!${rlNote}`,
@@ -949,7 +1066,10 @@ async function handleInteraction(interaction) {
       }
 
       if (interaction.commandName === 'ticket-add') {
-        const rec = gState.tickets[interaction.channelId];
+        if (!isStaff(interaction.member, gState)) {
+          return interaction.reply({ content: '❌ เฉพาะแอดมินเท่านั้นครับ', flags: MessageFlags.Ephemeral });
+        }
+        const rec = resolveTicketRecord(interaction.channel, gState);
         if (!rec) return interaction.reply({ content: '❌ ใช้คำสั่งนี้ได้เฉพาะในห้อง Ticket เท่านั้นครับ', flags: MessageFlags.Ephemeral });
         const target = interaction.options.getUser('user', true);
         await interaction.channel.permissionOverwrites.edit(target.id, {
@@ -959,7 +1079,10 @@ async function handleInteraction(interaction) {
       }
 
       if (interaction.commandName === 'ticket-remove') {
-        const rec = gState.tickets[interaction.channelId];
+        if (!isStaff(interaction.member, gState)) {
+          return interaction.reply({ content: '❌ เฉพาะแอดมินเท่านั้นครับ', flags: MessageFlags.Ephemeral });
+        }
+        const rec = resolveTicketRecord(interaction.channel, gState);
         if (!rec) return interaction.reply({ content: '❌ ใช้คำสั่งนี้ได้เฉพาะในห้อง Ticket เท่านั้นครับ', flags: MessageFlags.Ephemeral });
         const target = interaction.options.getUser('user', true);
         await interaction.channel.permissionOverwrites.delete(target.id).catch(() => {});
@@ -967,13 +1090,16 @@ async function handleInteraction(interaction) {
       }
 
       if (interaction.commandName === 'ticket-close') {
-        const rec = gState.tickets[interaction.channelId];
+        if (!isStaff(interaction.member, gState)) {
+          return interaction.reply({ content: '❌ เฉพาะแอดมินเท่านั้นที่ปิด Ticket ได้ครับ', flags: MessageFlags.Ephemeral });
+        }
+        const rec = resolveTicketRecord(interaction.channel, gState);
         if (!rec) return interaction.reply({ content: '❌ ใช้คำสั่งนี้ได้เฉพาะในห้อง Ticket เท่านั้นครับ', flags: MessageFlags.Ephemeral });
         const row = new ActionRowBuilder().addComponents(
           new ButtonBuilder().setCustomId('ticket_close_confirm').setLabel('ยืนยันปิด Ticket').setEmoji('✅').setStyle(ButtonStyle.Danger),
           new ButtonBuilder().setCustomId('ticket_close_cancel').setLabel('ยกเลิก').setEmoji('❌').setStyle(ButtonStyle.Secondary)
         );
-        return interaction.reply({ content: '⚠️ ต้องการปิด Ticket นี้ใช่ไหมครับ?', components: [row] });
+        return interaction.reply({ content: '⚠️ ต้องการปิด Ticket นี้ใช่ไหมครับ?', components: [row], flags: MessageFlags.Ephemeral });
       }
     }
 
@@ -988,12 +1114,12 @@ async function handleInteraction(interaction) {
       }
       const statusKey = id.split(':')[1];
       await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-      const { statusCh, stCfg, validKey, renameStatus } = await applyShopStatus(interaction.guild, gState, statusKey);
+      const { statusCh, stCfg, validKey, renameStatus, renameWaitMin } = await applyShopStatus(interaction.guild, gState, statusKey);
       await interaction.message
         .edit(buildShopControlPayload(interaction.guild, validKey, statusCh.id))
         .catch(() => {});
       const rlNote = renameStatus === 'ratelimit'
-        ? '\n*(การ์ดอัปเดตแล้วทันที — ชื่อห้องติดคูลดาวน์ Discord 2 ครั้ง/10 นาที จะเปลี่ยนตามเมื่อคูลดาวน์หมด)*'
+        ? `\n*(การ์ด + @everyone ส่งแล้วทันที — ชื่อห้องจะเปลี่ยนเป็นสถานะล่าสุดให้อัตโนมัติในอีก ~${renameWaitMin} นาทีครับ)*`
         : '';
       return interaction.editReply({
         content: `✅ เปลี่ยนสถานะร้านเป็น **${stCfg.emojiFallback || ''} ${stCfg.label}** ใน <#${statusCh.id}> เรียบร้อยแล้วครับ!${rlNote}`,
@@ -1032,9 +1158,19 @@ async function handleInteraction(interaction) {
       const existingEntry = Object.entries(gState.tickets).find(
         ([chId, info]) => info.userId === interaction.user.id && !info.closed && interaction.guild.channels.cache.has(chId)
       );
-      if (existingEntry) {
+      const existingLiveCh = !existingEntry
+        ? interaction.guild.channels.cache.find(
+            (ch) =>
+              ch.type === ChannelType.GuildText &&
+              ch.name.startsWith('ticket-') &&
+              !ch.name.endsWith('✅') &&
+              (ch.topic || '').includes(`(${interaction.user.id})`)
+          )
+        : null;
+      const openTicketChId = existingEntry?.[0] || existingLiveCh?.id;
+      if (openTicketChId) {
         return interaction.reply({
-          content: `⚠️ คุณมี Ticket เปิดอยู่แล้วที่ <#${existingEntry[0]}> ครับ กรุณาใช้งานห้องเดิมก่อนนะ`,
+          content: `⚠️ คุณมี Ticket เปิดอยู่แล้วที่ <#${openTicketChId}> ครับ กรุณาใช้งานห้องเดิมก่อนนะ`,
           flags: MessageFlags.Ephemeral,
         });
       }
@@ -1121,7 +1257,7 @@ async function handleInteraction(interaction) {
       if (!isStaff(interaction.member, gState)) {
         return interaction.reply({ content: '❌ ปุ่มนี้สำหรับแอดมินเท่านั้นครับ', flags: MessageFlags.Ephemeral });
       }
-      const rec = gState.tickets[interaction.channelId];
+      const rec = resolveTicketRecord(interaction.channel, gState);
       if (!rec) return interaction.reply({ content: '❌ ไม่พบข้อมูล Ticket นี้', flags: MessageFlags.Ephemeral });
 
       rec.claimedBy = interaction.user.id;
@@ -1133,37 +1269,44 @@ async function handleInteraction(interaction) {
       return interaction.channel.send({ content: `${renderText('{EMO:blz_h_ready:🙋}', interaction.guild)} แอดมิน <@${interaction.user.id}> รับเรื่องแล้วครับ` });
     }
 
-    // D) ปิด Ticket
+    // D) ปิด Ticket (เฉพาะแอดมินเท่านั้น ป้องกันลูกค้ากดปิด-เปิดสแปม)
     if (id === 'ticket_close_ask') {
-      const rec = gState.tickets[interaction.channelId];
-      if (!rec) return interaction.reply({ content: '❌ ไม่พบข้อมูล Ticket นี้', flags: MessageFlags.Ephemeral });
-      if (interaction.user.id !== rec.userId && !isStaff(interaction.member, gState)) {
-        return interaction.reply({ content: '❌ เฉพาะเจ้าของ Ticket หรือแอดมินเท่านั้นที่ปิดได้ครับ', flags: MessageFlags.Ephemeral });
+      if (!isStaff(interaction.member, gState)) {
+        return interaction.reply({ content: '❌ เฉพาะแอดมินเท่านั้นที่ปิด Ticket ได้ครับ', flags: MessageFlags.Ephemeral });
       }
+      const rec = resolveTicketRecord(interaction.channel, gState);
+      if (!rec) return interaction.reply({ content: '❌ ไม่พบข้อมูล Ticket นี้', flags: MessageFlags.Ephemeral });
       const row = new ActionRowBuilder().addComponents(
         new ButtonBuilder().setCustomId('ticket_close_confirm').setLabel('ยืนยันปิด Ticket').setEmoji('✅').setStyle(ButtonStyle.Danger),
         new ButtonBuilder().setCustomId('ticket_close_cancel').setLabel('ยกเลิก').setEmoji('❌').setStyle(ButtonStyle.Secondary)
       );
-      return interaction.reply({ content: '⚠️ ต้องการปิด Ticket นี้ใช่ไหมครับ?', components: [row] });
+      return interaction.reply({ content: '⚠️ ต้องการปิด Ticket นี้ใช่ไหมครับ?', components: [row], flags: MessageFlags.Ephemeral });
     }
 
     if (id === 'ticket_close_cancel') {
-      return interaction.message.delete().catch(() => interaction.update({ content: 'ยกเลิกแล้วครับ', components: [] }));
+      if (!isStaff(interaction.member, gState)) {
+        return interaction.reply({ content: '❌ เฉพาะแอดมินเท่านั้นครับ', flags: MessageFlags.Ephemeral });
+      }
+      return interaction.update({ content: 'ยกเลิกแล้วครับ', components: [] }).catch(() => interaction.message.delete().catch(() => {}));
     }
 
     if (id === 'ticket_close_confirm') {
-      const rec = gState.tickets[interaction.channelId];
+      if (!isStaff(interaction.member, gState)) {
+        return interaction.reply({ content: '❌ เฉพาะแอดมินเท่านั้นที่ปิด Ticket ได้ครับ', flags: MessageFlags.Ephemeral });
+      }
+      const rec = resolveTicketRecord(interaction.channel, gState);
       if (!rec) return interaction.reply({ content: '❌ ไม่พบข้อมูล Ticket นี้', flags: MessageFlags.Ephemeral });
 
-      await interaction.deferUpdate();
-      await interaction.message.delete().catch(() => {});
+      await interaction.update({ content: '🔒 กำลังปิด Ticket และบันทึก Log...', components: [] }).catch(() => interaction.deferUpdate().catch(() => {}));
 
       rec.closed = true;
       rec.closedBy = interaction.user.id;
       rec.closedAt = new Date().toISOString();
       saveState(state);
 
-      await interaction.channel.permissionOverwrites.edit(rec.userId, { ViewChannel: false, SendMessages: false }).catch(() => {});
+      if (rec.userId && rec.userId !== '0') {
+        await interaction.channel.permissionOverwrites.edit(rec.userId, { ViewChannel: false, SendMessages: false }).catch(() => {});
+      }
       if (!interaction.channel.name.endsWith('✅')) {
         await interaction.channel.setName(`${interaction.channel.name}✅`).catch(() => {});
       }
@@ -1207,15 +1350,17 @@ async function handleInteraction(interaction) {
       if (!isStaff(interaction.member, gState)) {
         return interaction.reply({ content: '❌ เฉพาะแอดมินเท่านั้นครับ', flags: MessageFlags.Ephemeral });
       }
-      const rec = gState.tickets[interaction.channelId];
+      const rec = resolveTicketRecord(interaction.channel, gState);
       if (!rec) return interaction.reply({ content: '❌ ไม่พบข้อมูล Ticket นี้', flags: MessageFlags.Ephemeral });
 
       rec.closed = false;
       saveState(state);
 
-      await interaction.channel.permissionOverwrites
-        .edit(rec.userId, { ViewChannel: true, SendMessages: true, ReadMessageHistory: true, AttachFiles: true, EmbedLinks: true })
-        .catch(() => {});
+      if (rec.userId && rec.userId !== '0') {
+        await interaction.channel.permissionOverwrites
+          .edit(rec.userId, { ViewChannel: true, SendMessages: true, ReadMessageHistory: true, AttachFiles: true, EmbedLinks: true })
+          .catch(() => {});
+      }
       if (interaction.channel.name.endsWith('✅')) {
         await interaction.channel.setName(interaction.channel.name.replace(/✅$/, '')).catch(() => {});
       }
