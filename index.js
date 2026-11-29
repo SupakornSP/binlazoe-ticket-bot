@@ -53,10 +53,26 @@ function getGuildState(st, guildId) {
         readChannelId: null,
         roleChannelId: null,
       },
+      shop: {
+        status: 'open',
+        channelId: null,
+        messageId: null,
+        controlChannelId: null,
+        controlMessageId: null,
+      },
     };
   }
   if (!st.guilds[guildId].welcome) {
     st.guilds[guildId].welcome = { channelId: null, readChannelId: null, roleChannelId: null };
+  }
+  if (!st.guilds[guildId].shop) {
+    st.guilds[guildId].shop = {
+      status: 'open',
+      channelId: null,
+      messageId: null,
+      controlChannelId: null,
+      controlMessageId: null,
+    };
   }
   return st.guilds[guildId];
 }
@@ -235,6 +251,298 @@ function getEffectiveWelcomeChannel(guild, gState) {
   return findChannelByHints(guild, ['𝑤𝑒𝑙𝑐𝑜𝑚𝑒', 'welcome']);
 }
 
+function getEffectiveStatusChannel(guild, gState) {
+  if (gState.shop?.channelId && guild.channels.cache.has(gState.shop.channelId)) {
+    return guild.channels.cache.get(gState.shop.channelId);
+  }
+  if (!guild) return null;
+  return (
+    guild.channels.cache.find((ch) => {
+      if (ch.type !== ChannelType.GuildText) return false;
+      const n = (ch.name || '').toLowerCase();
+      if (n.includes('ควบคุม') || n.includes('shop-control')) return false;
+      return ['𝑠𝑡𝑎𝑡𝑢𝑠', 'status', 'จระเข้', 'สถานะร้าน'].some((h) => n.includes(h.toLowerCase()));
+    }) || null
+  );
+}
+
+function getEffectiveControlChannel(guild, gState) {
+  if (gState.shop?.controlChannelId && guild.channels.cache.has(gState.shop.controlChannelId)) {
+    return guild.channels.cache.get(gState.shop.controlChannelId);
+  }
+  return findChannelByHints(guild, ['ควบคุมสถานะ', 'เปิดปิด-ควบคุม', 'shop-control']);
+}
+
+function getEffectiveTicketPanelChannel(guild) {
+  if (!guild) return null;
+  return (
+    guild.channels.cache.find((ch) => {
+      if (ch.type !== ChannelType.GuildText) return false;
+      const n = (ch.name || '').toLowerCase();
+      if (n.includes('ticket-log') || n.includes('ticketlog') || n.startsWith('ticket-')) return false;
+      return n.includes('𝑡𝑖𝑐𝑘𝑒𝑡') || n.includes('ticket');
+    }) || null
+  );
+}
+
+// ============================================================
+//  4) SHOP STATUS SYSTEM (เปิดร้าน / ให้อาหารจระเข้เดี๋ยวมา / ปิดร้าน)
+// ============================================================
+function buildShopStatusPayload(guild, statusKey = 'open') {
+  const cfg = loadConfig();
+  const map = cfg.shopStatus || {};
+  const st = map[statusKey] || map.open;
+  const files = [];
+
+  const ticketCh = getEffectiveTicketPanelChannel(guild);
+  const ticketMention = ticketCh ? `<#${ticketCh.id}>` : '`#🎫-𝑡𝑖𝑐𝑘𝑒𝑡`';
+
+  const title = renderText(st.title, guild);
+  const desc = renderText(st.description, guild).replaceAll('{TICKET}', ticketMention);
+
+  const embed = new EmbedBuilder()
+    .setColor(st.color || cfg.accentColor || '#22C55E')
+    .setAuthor({
+      name: cfg.shopName,
+      iconURL: guild.iconURL({ size: 128 }) || undefined,
+    })
+    .setTitle(title)
+    .setDescription(desc)
+    .setFooter({ text: `${cfg.brandFooter || cfg.shopName} · อัปเดตล่าสุด` })
+    .setTimestamp();
+
+  const imgFile = resolveAsset(st.bannerPath);
+  if (imgFile) {
+    const name = path.basename(imgFile);
+    files.push(new AttachmentBuilder(imgFile, { name }));
+    embed.setImage(`attachment://${name}`);
+  }
+
+  return { embeds: [embed], files };
+}
+
+function buildShopControlPayload(guild, currentStatusKey = 'open', statusChannelId = null) {
+  const cfg = loadConfig();
+  const map = cfg.shopStatus || {};
+  const keys = ['open', 'croc', 'closed'];
+  const cur = map[currentStatusKey] || map.open;
+  const curBadge = `${cur.emojiFallback || '•'} **${cur.label}**`;
+  const chLine = statusChannelId ? `\n╰ ╮ ‧ ห้องแสดงสถานะ: <#${statusChannelId}>` : '';
+
+  const embed = new EmbedBuilder()
+    .setColor(cur.color || '#22C55E')
+    .setTitle('🎛️ แผงควบคุมสถานะร้าน · BINLAZOE STORE')
+    .setDescription(
+      `╰ ╮ ‧ สถานะปัจจุบัน: ${curBadge}${chLine}\n╰ ╮ ‧ กดปุ่มด้านล่างเพื่อสลับสถานะได้ทันที (อัปเดตการ์ด + เปลี่ยนชื่อห้องอัตโนมัติ)`
+    )
+    .setFooter({ text: 'เฉพาะแอดมิน · กดใช้งานได้ทั้งคอมและมือถือ' })
+    .setTimestamp();
+
+  const row = new ActionRowBuilder();
+  for (const key of keys) {
+    const st = map[key];
+    if (!st) continue;
+    const btn = new ButtonBuilder()
+      .setCustomId(`shop_set:${key}`)
+      .setLabel(st.label)
+      .setStyle(BUTTON_STYLES[st.buttonStyle] ?? ButtonStyle.Secondary);
+    const emo = resolveButtonEmoji(guild, st.emojiName, st.emojiFallback);
+    if (emo) btn.setEmoji(emo);
+    row.addComponents(btn);
+  }
+
+  return { embeds: [embed], components: [row] };
+}
+
+async function ensureShopStatusChannel(guild, gState, explicitChannel = null) {
+  if (explicitChannel) {
+    gState.shop.channelId = explicitChannel.id;
+    saveState(state);
+    return explicitChannel;
+  }
+  const existing = getEffectiveStatusChannel(guild, gState);
+  if (existing) {
+    gState.shop.channelId = existing.id;
+    saveState(state);
+    return existing;
+  }
+
+  const cfg = loadConfig();
+  const initialName = cfg.shopStatus?.open?.channelName || '🟢・𝑠𝑡𝑎𝑡𝑢𝑠-𝑜𝑝𝑒𝑛';
+  const communityCat = findChannelByHints(guild, ['𝑐𝑜𝑚𝑚𝑢𝑛𝑖𝑡𝑦', 'community'], ChannelType.GuildCategory);
+
+  const overwrites = [
+    {
+      id: guild.id,
+      allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory],
+      deny: [
+        PermissionFlagsBits.SendMessages,
+        PermissionFlagsBits.AddReactions,
+        PermissionFlagsBits.CreatePublicThreads,
+        PermissionFlagsBits.CreatePrivateThreads,
+      ],
+    },
+    {
+      id: client.user.id,
+      allow: [
+        PermissionFlagsBits.ViewChannel,
+        PermissionFlagsBits.SendMessages,
+        PermissionFlagsBits.ManageChannels,
+        PermissionFlagsBits.ManageMessages,
+        PermissionFlagsBits.EmbedLinks,
+        PermissionFlagsBits.AttachFiles,
+        PermissionFlagsBits.ReadMessageHistory,
+      ],
+    },
+  ];
+  for (const rid of getEffectiveStaffRoleIds(guild, gState)) {
+    if (guild.roles.cache.has(rid)) {
+      overwrites.push({
+        id: rid,
+        allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ManageMessages, PermissionFlagsBits.ReadMessageHistory],
+      });
+    }
+  }
+
+  const created = await guild.channels.create({
+    name: initialName,
+    type: ChannelType.GuildText,
+    parent: communityCat?.id || undefined,
+    position: 0,
+    topic: 'สถานะเปิด-ปิดร้าน BINLAZOE STORE (อัปเดตอัตโนมัติโดยบอท)',
+    permissionOverwrites: overwrites,
+  });
+
+  gState.shop.channelId = created.id;
+  saveState(state);
+  return created;
+}
+
+async function ensureShopControlChannel(guild, gState) {
+  const existing = getEffectiveControlChannel(guild, gState);
+  if (existing) {
+    gState.shop.controlChannelId = existing.id;
+    saveState(state);
+    return existing;
+  }
+
+  const staffCat = findChannelByHints(guild, ['𝑠𝑡𝑎𝑓𝑓', 'staff'], ChannelType.GuildCategory);
+  const overwrites = [
+    { id: guild.id, deny: [PermissionFlagsBits.ViewChannel] },
+    {
+      id: client.user.id,
+      allow: [
+        PermissionFlagsBits.ViewChannel,
+        PermissionFlagsBits.SendMessages,
+        PermissionFlagsBits.ManageChannels,
+        PermissionFlagsBits.ManageMessages,
+        PermissionFlagsBits.EmbedLinks,
+        PermissionFlagsBits.AttachFiles,
+        PermissionFlagsBits.ReadMessageHistory,
+      ],
+    },
+  ];
+  for (const rid of getEffectiveStaffRoleIds(guild, gState)) {
+    if (guild.roles.cache.has(rid)) {
+      overwrites.push({
+        id: rid,
+        allow: [
+          PermissionFlagsBits.ViewChannel,
+          PermissionFlagsBits.SendMessages,
+          PermissionFlagsBits.ManageMessages,
+          PermissionFlagsBits.ReadMessageHistory,
+        ],
+      });
+    }
+  }
+
+  const created = await guild.channels.create({
+    name: '🎛️-เปิดปิด-ควบคุมสถานะร้าน',
+    type: ChannelType.GuildText,
+    parent: staffCat?.id || undefined,
+    topic: 'ห้องแอดมินสำหรับกด เปิดร้าน / ให้อาหารจระเข้ / ปิดร้าน (เห็นเฉพาะ Staff Only)',
+    permissionOverwrites: overwrites,
+  });
+
+  gState.shop.controlChannelId = created.id;
+  saveState(state);
+  return created;
+}
+
+async function upsertShopControlPanel(guild, gState, statusKey, statusChannelId) {
+  const ctrlCh = await ensureShopControlChannel(guild, gState);
+  const payload = buildShopControlPayload(guild, statusKey, statusChannelId);
+
+  let existingMsg = null;
+  if (gState.shop.controlMessageId) {
+    existingMsg = await ctrlCh.messages.fetch(gState.shop.controlMessageId).catch(() => null);
+  }
+  if (!existingMsg) {
+    const recent = await ctrlCh.messages.fetch({ limit: 15 }).catch(() => null);
+    if (recent) {
+      existingMsg = recent.find((m) => m.author.id === client.user.id && m.components.length > 0) || null;
+    }
+  }
+
+  if (existingMsg) {
+    await existingMsg.edit(payload);
+    gState.shop.controlMessageId = existingMsg.id;
+  } else {
+    const sent = await ctrlCh.send(payload);
+    gState.shop.controlMessageId = sent.id;
+  }
+  saveState(state);
+  return ctrlCh;
+}
+
+async function applyShopStatus(guild, gState, statusKey, explicitChannel = null) {
+  const cfg = loadConfig();
+  const validKey = cfg.shopStatus?.[statusKey] ? statusKey : 'open';
+  const stCfg = cfg.shopStatus[validKey];
+
+  const statusCh = await ensureShopStatusChannel(guild, gState, explicitChannel);
+  const payload = buildShopStatusPayload(guild, validKey);
+
+  // หาข้อความสถานะเดิมของบอทเพื่อแก้ไข (ไม่ส่งข้อความรกห้อง)
+  let existingMsg = null;
+  if (gState.shop.messageId) {
+    existingMsg = await statusCh.messages.fetch(gState.shop.messageId).catch(() => null);
+  }
+  if (!existingMsg) {
+    const recent = await statusCh.messages.fetch({ limit: 15 }).catch(() => null);
+    if (recent) {
+      existingMsg = recent.find((m) => m.author.id === client.user.id && m.embeds.length > 0) || null;
+    }
+  }
+
+  if (existingMsg) {
+    await existingMsg.edit({ ...payload, attachments: [] });
+    gState.shop.messageId = existingMsg.id;
+  } else {
+    const sent = await statusCh.send(payload);
+    gState.shop.messageId = sent.id;
+  }
+
+  gState.shop.status = validKey;
+  gState.shop.channelId = statusCh.id;
+  saveState(state);
+
+  // เปลี่ยนชื่อห้องแบบไม่บล็อก (Discord จำกัดเปลี่ยนชื่อห้อง 2 ครั้ง / 10 นาที)
+  let renameStatus = 'same';
+  if (stCfg.channelName && statusCh.name !== stCfg.channelName) {
+    const renameTask = statusCh
+      .setName(stCfg.channelName)
+      .then(() => 'ok')
+      .catch(() => 'err');
+    renameStatus = await Promise.race([
+      renameTask,
+      new Promise((resolve) => setTimeout(() => resolve('ratelimit'), 2500)),
+    ]);
+  }
+
+  return { statusCh, stCfg, validKey, renameStatus };
+}
+
 // ============================================================
 //  3) WELCOME CARD BUILDER (สไตล์การ์ดต้อนรับคลีน + ไอคอนร้าน + welcome-join.gif)
 // ============================================================
@@ -387,6 +695,35 @@ const commands = [
     .addStringOption((opt) => opt.setName('title').setDescription('หัวข้อกล่อง (ไม่ใส่ = ใช้ค่าเริ่มต้น)').setRequired(false))
     .addStringOption((opt) => opt.setName('button_label').setDescription('ข้อความบนปุ่ม (ไม่ใส่ = ใช้ค่าเริ่มต้น)').setRequired(false))
     .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
+
+  new SlashCommandBuilder()
+    .setName('shop-setup')
+    .setDescription('สร้าง/ตั้งค่าห้องแจ้งสถานะร้านเปิด-ปิด (ไม่เลือกห้อง = สร้างใหม่ด้านบน [community] ให้เลย)')
+    .addChannelOption((opt) =>
+      opt.setName('channel').setDescription('เลือกห้องสถานะร้านเดิม (ไม่เลือก = บอทสร้างห้องใหม่ให้เอง)').addChannelTypes(ChannelType.GuildText).setRequired(false)
+    )
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
+
+  new SlashCommandBuilder()
+    .setName('shop-control')
+    .setDescription('ส่งแผงปุ่มกด เปิดร้าน / ให้อาหารจระเข้ / ปิดร้าน สำหรับแอดมินลงห้องนี้')
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
+
+  new SlashCommandBuilder()
+    .setName('shop-status')
+    .setDescription('เปลี่ยนสถานะร้านทันทีจากห้องไหนก็ได้')
+    .addStringOption((opt) =>
+      opt
+        .setName('state')
+        .setDescription('เลือกสถานะร้าน')
+        .addChoices(
+          { name: '🟢 เปิดร้าน', value: 'open' },
+          { name: '🐊 ให้อาหารจระเข้เดี๋ยวมา', value: 'croc' },
+          { name: '🔴 ปิดร้าน', value: 'closed' }
+        )
+        .setRequired(true)
+    )
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
 ];
 
 async function syncGuildCommands(c, guildId) {
@@ -412,7 +749,7 @@ function attachHandlers(c) {
     for (const [gid, g] of c.guilds.cache) {
       try {
         await syncGuildCommands(c, gid);
-        console.log(`✅ ลงทะเบียนคำสั่งครบ (Ticket + Welcome + Role) ในเซิร์ฟ: ${g.name}`);
+        console.log(`✅ ลงทะเบียนคำสั่งครบ (Ticket + Welcome + Role + Shop Status) ในเซิร์ฟ: ${g.name}`);
       } catch (err) {
         console.error(`⚠️ ลงทะเบียนคำสั่งใน ${g.name} ไม่สำเร็จ:`, err.message);
       }
@@ -562,6 +899,55 @@ async function handleInteraction(interaction) {
         });
       }
 
+      if (interaction.commandName === 'shop-setup') {
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        const chosenCh = interaction.options.getChannel('channel');
+        const currentKey = gState.shop?.status || 'open';
+        const { statusCh, stCfg } = await applyShopStatus(interaction.guild, gState, currentKey, chosenCh);
+        const ctrlCh = await upsertShopControlPanel(interaction.guild, gState, currentKey, statusCh.id);
+        return interaction.editReply({
+          content: [
+            '✅ **สร้างระบบแจ้งสถานะร้าน + ห้องควบคุมใน Staff Only เรียบร้อยแล้วครับ!**',
+            `• ห้องแสดงสถานะ (ฝั่งลูกค้า): <#${statusCh.id}>`,
+            `• ห้องควบคุมเปิด/ปิด (Staff Only): <#${ctrlCh.id}>`,
+            `• สถานะเริ่มต้น: ${stCfg.emojiFallback || ''} **${stCfg.label}**`,
+            '',
+            `👉 เข้าห้อง <#${ctrlCh.id}> แล้วกดปุ่มสลับสถานะได้ทันทีจากทั้งคอมและมือถือครับ!`,
+          ].join('\n'),
+        });
+      }
+
+      if (interaction.commandName === 'shop-control') {
+        if (!isStaff(interaction.member, gState)) {
+          return interaction.reply({ content: '❌ เฉพาะแอดมินเท่านั้นครับ', flags: MessageFlags.Ephemeral });
+        }
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        const statusCh = getEffectiveStatusChannel(interaction.guild, gState);
+        const currentKey = gState.shop?.status || 'open';
+        const ctrlCh = await upsertShopControlPanel(interaction.guild, gState, currentKey, statusCh?.id || null);
+        return interaction.editReply({
+          content: `✅ สร้าง/อัปเดตแผงปุ่มควบคุมสถานะร้านใน <#${ctrlCh.id}> เรียบร้อยแล้วครับ!`,
+        });
+      }
+
+      if (interaction.commandName === 'shop-status') {
+        if (!isStaff(interaction.member, gState)) {
+          return interaction.reply({ content: '❌ เฉพาะแอดมินเท่านั้นครับ', flags: MessageFlags.Ephemeral });
+        }
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        const stateKey = interaction.options.getString('state', true);
+        const { statusCh, stCfg, renameStatus } = await applyShopStatus(interaction.guild, gState, stateKey);
+        if (getEffectiveControlChannel(interaction.guild, gState)) {
+          await upsertShopControlPanel(interaction.guild, gState, stateKey, statusCh.id).catch(() => {});
+        }
+        const rlNote = renameStatus === 'ratelimit'
+          ? '\n*(หมายเหตุ: การ์ดอัปเดตแล้วทันที — ส่วนชื่อห้องติดคูลดาวน์เปลี่ยนชื่อของ Discord 2 ครั้ง/10 นาที จะอัปเดตตามเมื่อคูลดาวน์หมด)*'
+          : '';
+        return interaction.editReply({
+          content: `✅ อัปเดตสถานะร้านเป็น **${stCfg.emojiFallback || ''} ${stCfg.label}** ใน <#${statusCh.id}> เรียบร้อยครับ!${rlNote}`,
+        });
+      }
+
       if (interaction.commandName === 'ticket-add') {
         const rec = gState.tickets[interaction.channelId];
         if (!rec) return interaction.reply({ content: '❌ ใช้คำสั่งนี้ได้เฉพาะในห้อง Ticket เท่านั้นครับ', flags: MessageFlags.Ephemeral });
@@ -594,6 +980,25 @@ async function handleInteraction(interaction) {
     // ---------- Buttons ----------
     if (!interaction.isButton()) return;
     const id = interaction.customId;
+
+    // 0) ปุ่มกดควบคุมสถานะร้าน (เปิดร้าน / ให้อาหารจระเข้ / ปิดร้าน)
+    if (id.startsWith('shop_set:')) {
+      if (!isStaff(interaction.member, gState)) {
+        return interaction.reply({ content: '❌ ปุ่มนี้สำหรับแอดมินเท่านั้นครับ', flags: MessageFlags.Ephemeral });
+      }
+      const statusKey = id.split(':')[1];
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      const { statusCh, stCfg, validKey, renameStatus } = await applyShopStatus(interaction.guild, gState, statusKey);
+      await interaction.message
+        .edit(buildShopControlPayload(interaction.guild, validKey, statusCh.id))
+        .catch(() => {});
+      const rlNote = renameStatus === 'ratelimit'
+        ? '\n*(การ์ดอัปเดตแล้วทันที — ชื่อห้องติดคูลดาวน์ Discord 2 ครั้ง/10 นาที จะเปลี่ยนตามเมื่อคูลดาวน์หมด)*'
+        : '';
+      return interaction.editReply({
+        content: `✅ เปลี่ยนสถานะร้านเป็น **${stCfg.emojiFallback || ''} ${stCfg.label}** ใน <#${statusCh.id}> เรียบร้อยแล้วครับ!${rlNote}`,
+      });
+    }
 
     // A) ปุ่มกดรับยศ (Role Claim)
     if (id.startsWith('role_claim:')) {
@@ -695,12 +1100,12 @@ async function handleInteraction(interaction) {
         .map((rid) => `<@&${rid}>`)
         .join(' ');
 
+      const shopNote = cfg.shopStatus?.[gState.shop?.status]?.ticketNote || '';
       const welcomeEmbed = new EmbedBuilder()
         .setColor(cfg.accentColor || '#E10600')
         .setTitle(renderText(typeInfo.title, interaction.guild))
-        .setDescription(`สวัสดี <@${interaction.user.id}>\n\n${renderText(typeInfo.guide, interaction.guild)}`)
-        .setFooter({ text: cfg.brandFooter || 'BINLAZOEEMPIRE ✦ ALL PLAYER IS KING WEAPON' })
-        .setTimestamp();
+        .setDescription(`สวัสดี <@${interaction.user.id}>\n\n${renderText(typeInfo.guide, interaction.guild)}${shopNote ? `\n${shopNote}` : ''}`)
+        .setFooter({ text: cfg.brandFooter || 'BINLAZOEEMPIRE ✦ ALL PLAYER IS KING WEAPON' });
 
       await ticketCh.send({
         content: `<@${interaction.user.id}> ${staffPing}`.trim(),

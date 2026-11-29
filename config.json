@@ -10,7 +10,7 @@
   "panel": {
     "title": "↪  BINLAZOE TICKET  ↩",
     "description": "{EMO:blz_h_hello:✨} **สนใจ Setting Reshade กดปุ่มด้านล่างเลย** {EMO:blz_h_hello:✨}\n{EMO:bz_alert:⚠️} **ห้ามกดเล่นทุกกรณี** {EMO:bz_alert:⚠️}",
-    "footer": "BINLAZOEEMPIRE · เปิดได้ทีละ 1 Ticket"
+    "footer": "BINLAZOEEMPIRE ✦ ALL PLAYER IS KING WEAPON"
   },
   "rolePanel": {
     "accentColor": "#3B82F6",
@@ -20,11 +20,49 @@
     "buttonStyle": "Primary",
     "emojiName": "bz_check",
     "emojiFallback": "✅",
-    "footer": "BINLAZOE STORE"
+    "footer": "BINLAZOEEMPIRE ✦ ALL PLAYER IS KING WEAPON"
   },
   "welcome": {
     "description": "₊˚ {EMO:bz_star:✦} ︶︶︶︶︶ {EMO:bz_star:✦} ︶︶︶︶︶ {EMO:bz_star:✦} ₊˚\n\n｡ **welcome to {SHOP}** ▷ {EMO:bz_crown:👑} ◁\n{EMO:bz_rainbow:🌈} ยินดีต้อนรับคุณ 〃 {USER} ˚\n\n{EMO:bz_tag:🎭} ‧ รับยศ {ROLES} {EMO:bz_check:✅}{READ_LINE}\n\n₊˚ {EMO:bz_star:✦} ︶︶︶︶︶ {EMO:bz_star:✦} ︶︶︶︶︶ {EMO:bz_star:✦} ₊˚",
     "footer": "BINLAZOEEMPIRE ✦ ALL PLAYER IS KING WEAPON"
+  },
+  "shopStatus": {
+    "open": {
+      "label": "เปิดร้าน",
+      "buttonStyle": "Success",
+      "emojiName": "blz_t_open",
+      "emojiFallback": "🟢",
+      "channelName": "🟢・𝑠𝑡𝑎𝑡𝑢𝑠-𝑜𝑝𝑒𝑛",
+      "color": "#22C55E",
+      "title": "↪  {EMO:blz_t_open:🟢}  BINLAZOE STORE · เปิดร้านแล้ว  ↩",
+      "description": "╰ ╮ ‧ **ร้านเปิดให้บริการปกติครับ** {EMO:blz_h_ready:✨}\n╰ ╮ ‧ สั่งซื้อ / แจ้งปัญหา → {TICKET}\n╰ ╮ ‧ แอดมินพร้อมตอบและส่งคีย์ทันที",
+      "bannerPath": "./assets/status-open.gif",
+      "ticketNote": ""
+    },
+    "croc": {
+      "label": "ให้อาหารจระเข้เดี๋ยวมา",
+      "buttonStyle": "Secondary",
+      "emojiName": "",
+      "emojiFallback": "🐊",
+      "channelName": "🐊・ให้อาหารจระเข้",
+      "color": "#F59E0B",
+      "title": "↪  🐊  ให้อาหารจระเข้เดี๋ยวมา  ↩",
+      "description": "╰ ╮ ‧ **แอดมินไปให้อาหารจระเข้แป๊บนึง เดี๋ยวรีบกลับมาครับ** {EMO:blz_t_wait:🐊}\n╰ ╮ ‧ สามารถเปิด {TICKET} แจ้งรายการหรือแนบสลิปทิ้งไว้ได้เลย\n╰ ╮ ‧ กลับมาถึงคอมแล้วจะรีบจัดการให้ทันที!",
+      "bannerPath": "./assets/status-croc.gif",
+      "ticketNote": "\n> 🐊 **หมายเหตุ:** ตอนนี้แอดมินไปให้อาหารจระเข้แป๊บนึง แจ้งรายการ/แนบสลิปทิ้งไว้ได้เลย เดี๋ยวกลับมาตอบทันทีครับ!"
+    },
+    "closed": {
+      "label": "ปิดร้าน",
+      "buttonStyle": "Danger",
+      "emojiName": "blz_t_closed",
+      "emojiFallback": "🔴",
+      "channelName": "🔴・𝑠𝑡𝑎𝑡𝑢𝑠-𝑐𝑙𝑜𝑠𝑒𝑑",
+      "color": "#E10600",
+      "title": "↪  {EMO:blz_t_closed:🔴}  BINLAZOE STORE · ปิดร้าน  ↩",
+      "description": "╰ ╮ ‧ **ปิดร้านพักผ่อนชั่วคราวครับ** {EMO:blz_h_wave:🌙}\n╰ ╮ ‧ สามารถเปิด {TICKET} ทิ้งไว้ได้เลย\n╰ ╮ ‧ แอดมินจะรีบตอบและจัดส่งให้ทันทีตอนเปิดร้านครับ",
+      "bannerPath": "./assets/status-closed.gif",
+      "ticketNote": "\n> 🔴 **หมายเหตุ:** ตอนนี้อยู่นอกเวลาทำการ (ปิดร้าน) แจ้งรายการทิ้งไว้ได้เลย เดี๋ยวแอดมินมาตอบตอนเปิดร้านครับ"
+    }
   },
   "types": {
     "order": {
