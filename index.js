@@ -288,7 +288,7 @@ function getEffectiveTicketPanelChannel(guild) {
 // ============================================================
 //  4) SHOP STATUS SYSTEM (เปิดร้าน / ให้อาหารจระเข้เดี๋ยวมา / ปิดร้าน)
 // ============================================================
-function buildShopStatusPayload(guild, statusKey = 'open') {
+function buildShopStatusPayload(guild, statusKey = 'open', pingEveryone = true) {
   const cfg = loadConfig();
   const map = cfg.shopStatus || {};
   const st = map[statusKey] || map.open;
@@ -308,8 +308,7 @@ function buildShopStatusPayload(guild, statusKey = 'open') {
     })
     .setTitle(title)
     .setDescription(desc)
-    .setFooter({ text: `${cfg.brandFooter || cfg.shopName} · อัปเดตล่าสุด` })
-    .setTimestamp();
+    .setFooter({ text: cfg.brandFooter || 'BINLAZOEEMPIRE ✦ ALL PLAYER IS KING WEAPON' });
 
   const imgFile = resolveAsset(st.bannerPath);
   if (imgFile) {
@@ -318,7 +317,9 @@ function buildShopStatusPayload(guild, statusKey = 'open') {
     embed.setImage(`attachment://${name}`);
   }
 
-  return { embeds: [embed], files };
+  return pingEveryone
+    ? { content: '@everyone', allowedMentions: { parse: ['everyone'] }, embeds: [embed], files }
+    : { embeds: [embed], files };
 }
 
 function buildShopControlPayload(guild, currentStatusKey = 'open', statusChannelId = null) {
@@ -333,10 +334,9 @@ function buildShopControlPayload(guild, currentStatusKey = 'open', statusChannel
     .setColor(cur.color || '#22C55E')
     .setTitle('🎛️ แผงควบคุมสถานะร้าน · BINLAZOE STORE')
     .setDescription(
-      `╰ ╮ ‧ สถานะปัจจุบัน: ${curBadge}${chLine}\n╰ ╮ ‧ กดปุ่มด้านล่างเพื่อสลับสถานะได้ทันที (อัปเดตการ์ด + เปลี่ยนชื่อห้องอัตโนมัติ)`
+      `╰ ╮ ‧ สถานะปัจจุบัน: ${curBadge}${chLine}\n╰ ╮ ‧ กดปุ่มด้านล่างเพื่อสลับสถานะได้ทันที (แจ้งเตือน @everyone + อัปเดตการ์ด + เปลี่ยนชื่อห้องอัตโนมัติ)`
     )
-    .setFooter({ text: 'เฉพาะแอดมิน · กดใช้งานได้ทั้งคอมและมือถือ' })
-    .setTimestamp();
+    .setFooter({ text: 'เฉพาะแอดมิน · กดใช้งานได้ทั้งคอมและมือถือ' });
 
   const row = new ActionRowBuilder();
   for (const key of keys) {
@@ -392,6 +392,7 @@ async function ensureShopStatusChannel(guild, gState, explicitChannel = null) {
         PermissionFlagsBits.EmbedLinks,
         PermissionFlagsBits.AttachFiles,
         PermissionFlagsBits.ReadMessageHistory,
+        PermissionFlagsBits.MentionEveryone,
       ],
     },
   ];
@@ -439,6 +440,7 @@ async function ensureShopControlChannel(guild, gState) {
         PermissionFlagsBits.EmbedLinks,
         PermissionFlagsBits.AttachFiles,
         PermissionFlagsBits.ReadMessageHistory,
+        PermissionFlagsBits.MentionEveryone,
       ],
     },
   ];
@@ -495,15 +497,15 @@ async function upsertShopControlPanel(guild, gState, statusKey, statusChannelId)
   return ctrlCh;
 }
 
-async function applyShopStatus(guild, gState, statusKey, explicitChannel = null) {
+async function applyShopStatus(guild, gState, statusKey, explicitChannel = null, pingEveryone = true) {
   const cfg = loadConfig();
   const validKey = cfg.shopStatus?.[statusKey] ? statusKey : 'open';
   const stCfg = cfg.shopStatus[validKey];
 
   const statusCh = await ensureShopStatusChannel(guild, gState, explicitChannel);
-  const payload = buildShopStatusPayload(guild, validKey);
+  const payload = buildShopStatusPayload(guild, validKey, pingEveryone);
 
-  // หาข้อความสถานะเดิมของบอทเพื่อแก้ไข (ไม่ส่งข้อความรกห้อง)
+  // ลบการ์ดสถานะเดิมของบอทแล้วส่งใหม่ (เพื่อให้ @everyone เด้งแจ้งเตือนจริงทุกครั้ง และห้องยังสะอาดเหลือแค่ 1 การ์ด)
   let existingMsg = null;
   if (gState.shop.messageId) {
     existingMsg = await statusCh.messages.fetch(gState.shop.messageId).catch(() => null);
@@ -516,12 +518,10 @@ async function applyShopStatus(guild, gState, statusKey, explicitChannel = null)
   }
 
   if (existingMsg) {
-    await existingMsg.edit({ ...payload, attachments: [] });
-    gState.shop.messageId = existingMsg.id;
-  } else {
-    const sent = await statusCh.send(payload);
-    gState.shop.messageId = sent.id;
+    await existingMsg.delete().catch(() => {});
   }
+  const sent = await statusCh.send(payload);
+  gState.shop.messageId = sent.id;
 
   gState.shop.status = validKey;
   gState.shop.channelId = statusCh.id;
